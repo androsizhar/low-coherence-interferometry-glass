@@ -58,4 +58,34 @@ El diagnóstico de incidencia informa ángulos y, si hay índices de fase aporta
 - `software` y `trazabilidad.semilla` registran evidencia de ejecución; semilla ausente es null, nunca un número inventado.
 - Exportar produce `manifest.json` con versión y SHA-256. Guardar el proyecto no altera el CAD ni envía archivos fuera del equipo.
 
-Confocal: mantener `separar_confocal` como API experimental etiquetada. Para conectarla se necesita acordar formato, apertura, calibración, ruido y correlaciones. STEP: no implementado; mantener STL hasta una solicitud explícita del cliente con ensayos de ida/vuelta y volumen.
+Confocal: mantener `separar_confocal` como API experimental etiquetada. Para conectarla se necesita acordar formato, apertura, calibración, ruido y correlaciones. STEP: ver «CAD nominal STEP».
+
+## CAD nominal STEP
+
+`cad` acepta `.stl` (sin unidades; `escala_cad` las declara) o `.stp`/`.step` (unidades del propio archivo; `escala_cad` se ignora). Para STEP:
+
+```json
+{
+  "cad": "parabrisas.stp",
+  "cad_cuerpo": "HUD_Aussenscheibe_TL957_Theorie",
+  "cad_cara": "auto",
+  "cad_tolerancia_um": 1.0
+}
+```
+
+- `cad_cuerpo`: nombre del sólido (`MANIFOLD_SOLID_BREP`) tal como aparece en el STEP. Obligatorio si hay más de uno; nombres repetidos se distinguen con ` [1]`, ` [2]`.
+- `cad_cara`: `auto`, `+` o `-`. Las caras del cuerpo se dividen en dos lados opuestos respecto de su dirección principal (signo fijado para que su mayor componente sea positiva) y bordes, que se descartan. `auto` elige el lado sin otras piezas del ensamble delante, que en un parabrisas es la cara exterior; si no hay evidencia usa `+`. Verificar la elección en `trazabilidad.cad_nominal` del informe.
+- `cad_tolerancia_um`: desviación cordal máxima entre malla y superficie exacta, estimada en centroides de triángulos. La malla se refina hasta cumplirla (lado mínimo 0.3 mm); si no se alcanza, el informe lleva la bandera `cad_step_desviacion_cordal_…_supera_tolerancia`.
+
+La malla resultante está en µm con normales hacia fuera del sólido. En la GUI, «Cuerpo del STEP», «Cara del cuerpo» y «Tolerancia de triangulación» se habilitan al elegir un STEP.
+
+### Datos de capas desde el CAD (`capas_origen`)
+
+`capas_origen: "manual"` (por defecto) usa `capas.d_nom`, `capas.gradiente_nominal` y `cuna.w_nom` tal como están en la config. Con `capas_origen: "cad"` (en la GUI, «Datos de capas» → Automático), se leen del STEP:
+
+- Se muestrean puntos sobre la cara de referencia (`cad_cuerpo`/`cad_cara`) y, sobre la geometría exacta y a lo largo de la normal, se mide dónde entra y sale cada sólido. Son capas los sólidos que cubren al menos el 50 % de esa cara; marcos, adhesivos y clips quedan fuera. El orden es el de la luz entrando por la cara de referencia.
+- `grupos`: `pvb` si el nombre contiene PVB/Folie/foil/interlayer; si no, `vidrio`. `nombres` son los nombres de los sólidos.
+- Cada espesor se ajusta como lineal en 3D: `d = d_nom + G·(P − origen)`, con `gradiente_nominal` (N,3) en µm/mm, `origen_nominal_xy` (µm) y `origen_nominal_z` (µm). El pipeline evalúa ese modelo en la altura del CAD. Con gradiente (N,3), la cuña nominal de la comparación ya no es el número `cuna.w_nom`, sino la pendiente en planta del modelo en cada nodo, y `cuna_pvb_mrad.nominal_origen` lo indica en el informe.
+- `cuna.w_nom` y `direccion_cuna` se rellenan con el gradiente en planta x,y del PVB, porque así mide la cuña el programa. `capas_desde_cad.cuna.w_superficie_mrad` da el ángulo real a lo largo del vidrio, que es menor en un vidrio inclinado.
+- `tol_d`, `ng_prior`, `cuna.tol` y las demás claves siguen siendo las de la config y deben tener una entrada por capa del CAD.
+- El detalle (cobertura, espesores mín./máx., residuos del ajuste, huecos entre capas) queda en `capas_desde_cad` para trazabilidad.

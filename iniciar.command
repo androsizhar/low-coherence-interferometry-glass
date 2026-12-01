@@ -11,7 +11,7 @@ if [ ! -x .venv/bin/python ]; then
   echo "Se necesita Python 3.11, 3.12 o 3.13 (python.org/downloads)."
   exit 1
 fi
-if ! .venv/bin/python -c 'import PySide6, pyvista, scipy, matplotlib, reportlab' >/dev/null 2>&1; then
+if ! .venv/bin/python -c 'import PySide6, pyvista, scipy, matplotlib, reportlab, gmsh' >/dev/null 2>&1; then
   .venv/bin/python -m pip install -r requirements.txt || exit 1
 fi
 .venv/bin/python main.py

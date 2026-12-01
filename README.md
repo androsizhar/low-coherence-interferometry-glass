@@ -21,6 +21,12 @@ En la pestaña **Proyecto**, elija una carpeta, pulse **Generar ejemplo** y lueg
 
 El STL no guarda unidades: está en µm, así que al importarlo en milímetros se aplica el factor 0.001.
 
+El CAD nominal también puede ser un STEP (`.stp`/`.step`): se elige el sólido del ensamble y su cara, y se triangula con gmsh. Ver `documentacion/FORMATOS_DE_ENTRADA.md`.
+
+**Datos de capas: Manual / Automático**: en modo automático, con un STEP que tenga un sólido por capa (vidrio exterior, PVB, vidrio interior), los espesores nominales, su variación y la cuña se leen del CAD y rellenan la pestaña Calidad; las tolerancias siguen siendo editables. Ver `documentacion/FORMATOS_DE_ENTRADA.md`.
+
+**Ejemplo sobre el CAD**: con un CAD seleccionado (y, si es STEP, su cuerpo y cara), el botón **Ejemplo sobre el CAD** crea `ejemplo_cad_<cuerpo>_<semilla>/` con mediciones, muestras de referencia A/B y `config.json` simulados sobre una zona elegida al azar de esa pieza. Cada pulsación usa una semilla nueva: cambian la zona (70–100 mm), la pieza respecto del diseño (que sale de las capas del STEP si las trae; si no, de valores de catálogo), un error de cuña de ±~0.03 µm/mm, ondulaciones de pocos µm, la forma, los índices y el ruido, y en ~30 % de los casos aparece un adelgazamiento local del PVB. La verdad usada queda en `escenario.json` y `verdad.npz` para compararla con el análisis. Son datos sintéticos, no mediciones.
+
 ## Línea de comandos
 
 ```bash

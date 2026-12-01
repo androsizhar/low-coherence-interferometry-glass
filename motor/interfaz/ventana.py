@@ -3,18 +3,80 @@ import traceback
 from pathlib import Path
 
 from motor.estado import ETIQUETA_HUD, condicion_pose, veredicto
-from motor.interfaz.componentes import Trabajador
+from motor.interfaz.componentes import FUENTE_FIJA, Trabajador
 from motor.interfaz.pestana_calibracion import PestanaCalibracion
 from motor.interfaz.pestana_calidad import PestanaCalidad
 from motor.interfaz.pestana_exportar import PestanaExportar
 from motor.interfaz.pestana_gemelo import PestanaGemelo
 from motor.interfaz.pestana_proyecto import PestanaProyecto
 from motor.interfaz.pestana_resultados import PestanaResultados
+from motor.interfaz.qt import QtCore as C
 from motor.interfaz.qt import QtGui as G
 from motor.interfaz.qt import QtWidgets as W
 from motor.interfaz.tema import hoja_de_estilo
 
 PESTAÑAS_BLOQUEADAS = (0, 3, 4, 5)
+SEPARADOR_DETALLE = "\nDetalle técnico:\n"
+
+
+def _separar_detalle(mensaje):
+    """Separa el mensaje para la persona del registro técnico que añade servicio.py."""
+    principal, _, tecnico = mensaje.partition(SEPARADOR_DETALLE)
+    return principal.strip(), tecnico.strip()
+
+
+class DialogoAviso(W.QDialog):
+    """Aviso con mensaje y detalle desplazables: no crece más que la pantalla."""
+
+    def __init__(self, padre, titulo, mensaje, detalle=""):
+        super().__init__(padre)
+        self.setWindowTitle(titulo)
+        self.setSizeGripEnabled(True)
+        disposicion = W.QVBoxLayout(self)
+        cabecera = W.QHBoxLayout()
+        icono = W.QLabel()
+        estilo = self.style()
+        icono.setPixmap(
+            estilo.standardIcon(W.QStyle.StandardPixmap.SP_MessageBoxWarning).pixmap(32, 32)
+        )
+        cabecera.addWidget(icono, 0, C.Qt.AlignmentFlag.AlignTop)
+        self.texto = W.QPlainTextEdit(mensaje)
+        self.texto.setReadOnly(True)
+        self.texto.setFrameShape(W.QFrame.Shape.NoFrame)
+        lineas = max(2, min(12, mensaje.count("\n") + 1 + len(mensaje) // 70))
+        self.texto.setFixedHeight(self.texto.fontMetrics().lineSpacing() * (lineas + 1) + 12)
+        cabecera.addWidget(self.texto, 1)
+        disposicion.addLayout(cabecera)
+        self.detalle = W.QPlainTextEdit(detalle)
+        self.detalle.setReadOnly(True)
+        self.detalle.setLineWrapMode(W.QPlainTextEdit.LineWrapMode.NoWrap)
+        self.detalle.setStyleSheet(FUENTE_FIJA)
+        self.detalle.setVisible(False)
+        disposicion.addWidget(self.detalle, 1)
+        botones = W.QDialogButtonBox()
+        if detalle:
+            self.ver_detalle = botones.addButton(
+                "Mostrar detalle técnico", W.QDialogButtonBox.ButtonRole.ActionRole
+            )
+            self.ver_detalle.clicked.connect(self._alternar_detalle)
+            copiar = botones.addButton("Copiar", W.QDialogButtonBox.ButtonRole.ActionRole)
+            copiar.clicked.connect(
+                lambda: G.QGuiApplication.clipboard().setText(f"{mensaje}\n\n{detalle}")
+            )
+        aceptar = botones.addButton(W.QDialogButtonBox.StandardButton.Ok)
+        aceptar.clicked.connect(self.accept)
+        disposicion.addWidget(botones)
+        self.resize(640, self.sizeHint().height())
+
+    def _alternar_detalle(self):
+        visible = not self.detalle.isVisible()
+        self.detalle.setVisible(visible)
+        self.ver_detalle.setText("Ocultar detalle técnico" if visible else "Mostrar detalle técnico")
+        pantalla = self.screen().availableGeometry() if self.screen() else None
+        alto = 520 if visible else self.sizeHint().height()
+        if pantalla is not None:
+            alto = min(alto, int(pantalla.height() * 0.8))
+        self.resize(max(self.width(), 760 if visible else 640), alto)
 
 
 class VentanaPrincipal(
@@ -122,14 +184,11 @@ class VentanaPrincipal(
         return servicio
 
     def _error(self, mensaje, detalle=""):
+        mensaje, tecnico = _separar_detalle(str(mensaje))
+        detalle = "\n\n".join(p for p in (tecnico, detalle) if p)
         self.estado.setText("Revise los datos")
         self.validacion_texto.setPlainText(mensaje)
-        caja = W.QMessageBox(self)
-        caja.setIcon(W.QMessageBox.Icon.Warning)
-        caja.setWindowTitle("Revisar datos")
-        caja.setText(mensaje)
-        if detalle:
-            caja.setDetailedText(detalle)
+        caja = DialogoAviso(self, "Revisar datos", mensaje, detalle)
         caja.open()
         self._ultimo_error = caja
 
@@ -169,6 +228,9 @@ class VentanaPrincipal(
 
     def _liberar(self):
         self._bloquear(False)
+        pendiente, self._pendiente = getattr(self, "_pendiente", None), None
+        if pendiente:
+            pendiente()  # p. ej. analizar después de leer las capas del CAD
 
     def cancelar(self):
         if self.trabajador and self.trabajador.isRunning():

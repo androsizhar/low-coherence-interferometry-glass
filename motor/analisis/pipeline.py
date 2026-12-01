@@ -24,7 +24,6 @@ from motor.geometria.cad import (
     ResultadoRegistro,
     Transformacion,
     interfaces_nominales,
-    leer_stl,
     registrar_icp,
 )
 from motor.geometria.exportar_cad import exportar_stl
@@ -84,6 +83,7 @@ class ConfigPipeline:
     direccion_cuna: Tuple[float, float] = (1.0, 0.0)
     gradiente_nominal: Optional[np.ndarray] = None
     origen_nominal_xy: Tuple[float, float] = (0.0, 0.0)
+    origen_nominal_z: float = 0.0
     tol_delta: Optional[np.ndarray] = None
     origen_datos: str = "no_declarado"
     mascara_adquisicion: Optional[dict] = None
@@ -194,13 +194,15 @@ class ConfigPipeline:
             else np.asarray(self.gradiente_nominal, float)
         )
         if (
-            self.gradiente_nominal.shape != (n, 2)
+            self.gradiente_nominal.shape not in ((n, 2), (n, 3))
             or not np.all(np.isfinite(self.gradiente_nominal))
+            or not np.isfinite(self.origen_nominal_z)
             or np.shape(self.origen_nominal_xy) != (2,)
             or not np.all(np.isfinite(self.origen_nominal_xy))
         ):
             raise ErrorDeEntrada(
-                "gradiente_nominal (N,2) y origen_nominal_xy (2,) deben ser finitos"
+                "gradiente_nominal (N,2) o (N,3), origen_nominal_xy (2,) y origen_nominal_z "
+                "deben ser finitos"
             )
         if self.tol_delta is not None:
             self.tol_delta = np.broadcast_to(np.asarray(self.tol_delta, float), (n + 1,)).copy()
@@ -234,9 +236,32 @@ class ConfigPipeline:
             self.rangos_ng_esperados = rangos
         self.instrumento.validar()
 
-    def nominal_en_xy(self, xy):
+    @property
+    def nominal_3d(self) -> bool:
+        """Gradiente nominal con término en z (p. ej. extraído del CAD)."""
+        return self.gradiente_nominal.shape[1] == 3
+
+    def nominal_en_xy(self, xy, z=None):
         xy = np.asarray(xy, float)
-        return self.d_nom + ((xy - self.origen_nominal_xy) / UM) @ self.gradiente_nominal.T
+        G = self.gradiente_nominal
+        d = self.d_nom + ((xy - self.origen_nominal_xy) / UM) @ G[:, :2].T
+        if self.nominal_3d:
+            if z is None:
+                raise ErrorDeEntrada("gradiente_nominal con z requiere la altura del CAD")
+            d = d + ((np.asarray(z, float) - self.origen_nominal_z) / UM)[..., None] * G[:, 2]
+        return d
+
+    def cuna_nominal_mapa(self, normales_cad):
+        """Cuña nominal (µm/mm en XY, dirección de cuña) donde la superficie tiene esas normales."""
+        g = self.gradiente_nominal[self.idx_pvb]
+        if not self.nominal_3d:
+            return np.full(np.shape(normales_cad)[:-1], float(self.w_nom))
+        n = np.asarray(normales_cad, float)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            dzdx, dzdy = -n[..., 0] / n[..., 2], -n[..., 1] / n[..., 2]
+        dzdx, dzdy = np.nan_to_num(dzdx), np.nan_to_num(dzdy)
+        ux, uy = self.direccion_cuna
+        return (g[0] + g[2] * dzdx) * ux + (g[1] + g[2] * dzdy) * uy
 
 
 def picos_punto(
@@ -272,6 +297,29 @@ def calibrar_desde_interferogramas(
 ) -> Calibracion:
     res = [picos_punto(k, I, cfg, d_ref) for I in Is]
     return calibrar(res, d_ref, sigma_d_ref, cfg.grupos, cov_d_ref=cov_d_ref)
+
+
+def _rango_mm(v) -> str:
+    v = np.asarray(v, float)
+    return f"{v.min() / UM:.1f}…{v.max() / UM:.1f}"
+
+
+def _comprobar_mediciones_sobre_cad(qr: np.ndarray, malla: Malla) -> None:
+    """Las mediciones registradas deben caer sobre el CAD en XY; si no, el marco no coincide."""
+    Z, _ = evaluar_malla_en_xy(malla, qr[:, 0], qr[:, 1])
+    fuera = ~np.isfinite(Z)
+    if not fuera.any():
+        return
+    _, dist, _ = malla.proyectar(qr[fuera])
+    raise ErrorDeEntrada(
+        f"{int(fuera.sum())} de {len(qr)} mediciones caen fuera del CAD en XY "
+        f"(distancia al CAD hasta {np.abs(dist).max() / UM:.1f} mm). "
+        f"Mediciones registradas: x {_rango_mm(qr[:, 0])} mm, y {_rango_mm(qr[:, 1])} mm, "
+        f"z {_rango_mm(qr[:, 2])} mm. CAD: x {_rango_mm(malla.v[:, 0])} mm, "
+        f"y {_rango_mm(malla.v[:, 1])} mm, z {_rango_mm(malla.v[:, 2])} mm. "
+        "Compruebe que las mediciones son de esta pieza, que registro.R y registro.t llevan "
+        "del marco del instrumento al del CAD, y las unidades del CAD."
+    )
 
 
 def evaluar_malla_en_xy(malla: Malla, X: np.ndarray, Y: np.ndarray):
@@ -337,6 +385,7 @@ class Resultado:
     tol_delta_mapa: Optional[np.ndarray] = None
     interfaces_nominales: Optional[np.ndarray] = None
     mascara_puntos: Optional[np.ndarray] = None
+    w_nom_mapa: Optional[np.ndarray] = None
 
 
 def ejecutar(
@@ -423,6 +472,7 @@ def ejecutar(
         banderas.append("cad_solo_desviacion_de_forma_ajuste_icp_absorbe_pose_y_error_global")
     banderas.extend("registro:" + b for b in reg.banderas)
     qr = reg.T.aplicar(q)
+    _comprobar_mediciones_sobre_cad(qr, malla_cad)
     nr = n_in @ reg.T.R.T
     nr /= np.linalg.norm(nr, axis=1, keepdims=True)
     Cnorm = [covarianza_normal(m.normal, m.cov_normal) for m in med_ok]
@@ -443,7 +493,9 @@ def ejecutar(
             "incidencia_oblicua_no_corregida_espesores_condicionados_al_modelo_casi_normal"
         )
     P = puntos_interfaces(qr, nr, d)
-    cad_k = interfaces_nominales(malla_cad, cfg.nominal_en_xy(malla_cad.v[:, :2]).T)
+    cad_k = interfaces_nominales(
+        malla_cad, cfg.nominal_en_xy(malla_cad.v[:, :2], malla_cad.v[:, 2]).T
+    )
     delta = np.zeros((N + 1, len(qr)))
     Qk = []
     for kk in range(N + 1):
@@ -553,8 +605,12 @@ def ejecutar(
         D = d_media[:kk].sum(axis=0)
         S = S0 + D[..., None] * n_grid
         if not np.all(np.isfinite(S[mascara])):
+            n_fuera = int((~np.isfinite(S[mascara]).all(axis=-1)).sum())
             raise ErrorDeEntrada(
-                "la rejilla sale del dominio del CAD: reduce la zona de prediccion"
+                f"La rejilla de predicción sale del CAD: {n_fuera} de {int(mascara.sum())} "
+                "nodos dentro del soporte medido no tienen superficie CAD debajo (borde o "
+                "hueco del CAD). Excluya esa zona con mascara_adquisicion o mida más dentro "
+                "de la pieza."
             )
         interfaces.append(S)
         notificar(
@@ -585,10 +641,13 @@ def ejecutar(
         Xg, Yg, cfg.tol_d, cfg.tol_w, cfg.tol_delta, cfg.zonas_tolerancia
     )
     Pd = np.zeros((N, ny, nx))
-    nominal_grilla = cfg.nominal_en_xy(np.stack([Xg, Yg], axis=-1))
+    nominal_grilla = cfg.nominal_en_xy(
+        np.stack([Xg, Yg], axis=-1), np.where(np.isfinite(Zc), Zc, cfg.origen_nominal_z)
+    )
+    w_nom_mapa = cfg.cuna_nominal_mapa(Nc)
     for j in range(N):
         Pd[j] = probabilidad_con_mapa(d_media[j], d_std[j], nominal_grilla[..., j], td[j])
-    Pw = probabilidad_con_mapa(w_mapa, sw_mapa, cfg.w_nom, tw)
+    Pw = probabilidad_con_mapa(w_mapa, sw_mapa, w_nom_mapa, tw)
     Pdelta = (
         None
         if (cfg.tol_delta is None or cfg.modo_registro != "fijo" or cfg.cov_transformacion is None)
@@ -623,6 +682,7 @@ def ejecutar(
         sigma_w_mapa=sw_mapa,
         P_fuera_d=Pd,
         P_fuera_w=Pw,
+        w_nom_mapa=w_nom_mapa,
         falla_d=falla_d,
         falla_w=falla_w,
         interfaces=interfaces,
@@ -907,6 +967,12 @@ def guardar(
             "max": float(res.w_mapa[mask].max()),
             "sigma_media": float(res.sigma_w_mapa[mask].mean()),
             "direccion": cfg.direccion_cuna,
+            "nominal_media": float(np.mean(res.w_nom_mapa[mask]))
+            if res.w_nom_mapa is not None
+            else float(cfg.w_nom),
+            "nominal_origen": "modelo_3d_del_cad_evaluado_en_la_zona"
+            if cfg.nominal_3d
+            else "cuna.w_nom",
             "fraccion_zona_fuera_de_tolerancia": float(res.falla_w[mask].mean()),
         },
         "desviacion_vs_cad_um": {
@@ -1113,6 +1179,7 @@ def _ejecutar_desde_config(ruta_config: str, verbose: bool = True, *, progreso=N
     cfg.direccion_cuna = tuple(c.get("direccion_cuna", (1, 0)))
     cfg.gradiente_nominal = ca.get("gradiente_nominal")
     cfg.origen_nominal_xy = tuple(ca.get("origen_nominal_xy", (0, 0)))
+    cfg.origen_nominal_z = float(ca.get("origen_nominal_z", 0.0))
     cfg.tol_delta, cfg.origen_datos = c.get("tol_delta"), c.get("origen_datos", "no_declarado")
     cfg.mascara_adquisicion = cargar_especificacion(c.get("mascara_adquisicion"), base)
     cfg.zonas_tolerancia = c.get("zonas_tolerancia", [])
@@ -1194,13 +1261,23 @@ def _ejecutar_desde_config(ruta_config: str, verbose: bool = True, *, progreso=N
         )
         for i in range(len(zm["I"]))
     ]
-    malla = leer_stl(ruta(c["cad"]))
-    escala = float(c.get("escala_cad", 1.0))
-    if not np.isfinite(escala) or escala <= 0:
-        raise ErrorDeEntrada("escala_cad debe ser > 0")
-    malla = Malla(malla.v * escala, malla.f)
+    from motor.geometria.step import leer_cad
+
+    malla, info_cad = leer_cad(
+        ruta(c["cad"]),
+        cuerpo=c.get("cad_cuerpo"),
+        cara=c.get("cad_cara", "auto"),
+        tolerancia_um=c.get("cad_tolerancia_um", 1.0),
+        escala_stl=c.get("escala_cad", 1.0),
+        progreso=lambda t: notificar(progreso, cancelar, 0.02, t),
+    )
     res = ejecutar(meds, cfg, cal, malla, progreso=progreso, cancelar=cancelar)
     res.estado_validacion = _estado_validacion(cfg, val, independiente)
+    if info_cad.get("formato") == "STEP" and not info_cad["tolerancia_cumplida"]:
+        res.banderas.append(
+            f"cad_step_desviacion_cordal_{info_cad['desviacion_cordal_estimada_um']:.2f}um"
+            "_supera_tolerancia"
+        )
     if val is not None and not val.ok:
         res.banderas.append("validacion_segunda_muestra_fallida_resultados_no_liberables")
     salida = ruta(c.get("salida", "salida"))
@@ -1214,6 +1291,7 @@ def _ejecutar_desde_config(ruta_config: str, verbose: bool = True, *, progreso=N
         "registro_fuente": regc.get("fuente", "no_documentada"),
         "muestra_calibracion": c["calibracion"].get("muestra_id"),
         "muestra_validacion": c["calibracion"].get("validacion_muestra_id"),
+        "cad_nominal": info_cad,
         "remuestreo_espectral_habilitado": remuestrear,
         "limite_remuestreo": "interpolación correlaciona ruido; calibración y repetibilidad deben usar la misma rejilla",
     }

@@ -447,4 +447,14 @@ def leer_stl(ruta: str) -> Malla:
 def _soldar(tri: np.ndarray) -> Malla:
     flat = tri.reshape(-1, 3)
     uniq, inv = np.unique(flat, axis=0, return_inverse=True)
-    return Malla(uniq, inv.reshape(-1, 3))
+    f = inv.reshape(-1, 3)
+    # Los exportadores CAD (y el redondeo a float32 del STL) dejan triangulos
+    # colapsados de area exactamente 0. No aportan superficie ni normal, asi que
+    # se descartan aqui; Malla sigue rechazando degenerados construidos a mano.
+    a, b, c = uniq[f[:, 0]], uniq[f[:, 1]], uniq[f[:, 2]]
+    validos = np.linalg.norm(np.cross(b - a, c - a), axis=1) > 0
+    if not np.any(validos):
+        raise ErrorDeEntrada("STL sin triangulos de area no nula")
+    f = f[validos]
+    usados, f_compacta = np.unique(f, return_inverse=True)
+    return Malla(uniq[usados], f_compacta.reshape(-1, 3))

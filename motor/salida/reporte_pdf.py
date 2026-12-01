@@ -349,7 +349,7 @@ def generar_pdf(informe, mapas, destino, inicio_corte=None, fin_corte=None, exag
             "Distinguibilidad y mínimo detectable dependen del modelo y del ruido aportado. Δ=3 implica aproximadamente 6.7 % de error de clasificación en hipótesis gaussianas simples; no garantiza potencia de detección. Ambigüedad n–d: sin referencia no se separan índice y espesor.",
             "HUD: "
             + ETIQUETA_HUD
-            + ". Faltan geometría óptica real, índices de fase visibles, imágenes medidas y presupuesto completo. Confocal no integrado; STEP no implementado. Exportación STL en µm: al importar en mm, dividir las coordenadas por 1000.",
+            + ". Faltan geometría óptica real, índices de fase visibles, imágenes medidas y presupuesto completo. Confocal no integrado; STEP solo como CAD nominal de entrada. Exportación STL en µm: al importar en mm, dividir las coordenadas por 1000.",
             "Pendiente experimental: muestra A con al menos 30 repeticiones, muestra B independiente, eje espectral, offset, ruido, resolución, rango sin alias, datums y geometría del HUD. Estado: prototipo de investigación endurecido, listo para iniciar validación experimental.",
         ]
         for texto in metodo:

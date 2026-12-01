@@ -128,3 +128,16 @@ def test_soporte_triangular_no_se_convierte_en_pieza_rectangular(monkeypatch):
     superficie = malla_superficie(res.interfaces[0], mask)
     assert superficie.areas().sum() < 0.6 * (80000.0**2)
     assert es_cerrada(solido_capa(res.interfaces[0], res.interfaces[1], mask))
+
+
+def test_mediciones_fuera_del_cad_dan_error_con_marcos():
+    import pytest
+
+    from motor.analisis.pipeline import _comprobar_mediciones_sobre_cad
+    from motor.geometria.cad import Malla
+    from motor.medicion.lectura import ErrorDeEntrada
+
+    plano = Malla([[0, 0, 0], [10e3, 0, 0], [0, 10e3, 0], [10e3, 10e3, 0]], [[0, 1, 2], [1, 3, 2]])
+    _comprobar_mediciones_sobre_cad(np.array([[5e3, 5e3, 1.0]]), plano)
+    with pytest.raises(ErrorDeEntrada, match=r"1 de 2 mediciones caen fuera del CAD.*x 0.0…10.0 mm"):
+        _comprobar_mediciones_sobre_cad(np.array([[5e3, 5e3, 1.0], [50e3, 5e3, 1.0]]), plano)

@@ -40,7 +40,7 @@ Las bandas siguen siendo parciales y condicionadas al GP, al modelo óptico y a 
 ## Decisiones abiertas y límites conservados
 
 - **Confocal:** API experimental etiquetada y fuera de la GUI. El equipo debe acordar formato y metrología antes de conectarla.
-- **STEP:** no implementado. STL satisface el alcance actual; una futura exigencia requiere prueba de ida/vuelta y volumen.
+- **STEP:** solo lectura del CAD nominal (`.stp`/`.step`) mediante gmsh (OpenCASCADE). Se elige un sólido del ensamble y una de sus dos caras principales; se triangula con tolerancia cordal declarada. No se exporta STEP. Probado con ensambles CATIA V5 AP214; los nombres se leen del texto STEP porque gmsh no los conserva. gmsh es GPL: revisar la licencia antes de redistribuir el programa.
 - **HUD:** trazador local2D de tres capas y dos reflexiones principales; predicción exploratoria hasta contrastar índices de fase visibles, geometría y fotografías reales. No se incluyeron intensidad/polarización ni curvatura global del sistema real.
 - **Máscara:** el soporte es a resolución de rejilla y la exclusión subrejilla es conservadora. El ajuste recibe las observaciones válidas suministradas; si se incluyen observaciones dentro de una zona excluida, el informe lo avisa. No inventar señales dentro de huecos reales.
 - **Datos físicos:** absorción/recubrimientos, temperatura, datums, eje espectral, offset, ruido, rango/resolución y muestra B siguen pendientes del equipo y de Vitro.

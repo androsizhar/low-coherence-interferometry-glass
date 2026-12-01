@@ -225,6 +225,33 @@ def test_stl_binario_con_encabezado_solid_y_archivo_truncado(tmp_path):
             leer_stl(str(p))
 
 
+def test_stl_descarta_triangulos_colapsados_de_exportadores_cad(tmp_path):
+    # Los exportadores CAD dejan triangulos con vertices repetidos (area 0):
+    # no aportan geometria y se descartan al leer, junto con vertices huerfanos.
+    p = tmp_path / "colapsados.stl"
+    p.write_text(
+        "solid t\n"
+        " facet normal 0 0 1\n  outer loop\n"
+        "   vertex 0 0 0\n   vertex 1 0 0\n   vertex 0 1 0\n  endloop\n endfacet\n"
+        " facet normal 0 0 1\n  outer loop\n"
+        "   vertex 1 0 0\n   vertex 1 0 0\n   vertex 0 1 0\n  endloop\n endfacet\n"
+        " facet normal 0 0 1\n  outer loop\n"
+        "   vertex 5 5 5\n   vertex 5 5 5\n   vertex 6 6 6\n  endloop\n endfacet\n"
+        "endsolid t\n",
+        encoding="utf-8",
+    )
+    m = leer_stl(str(p))
+    assert len(m.f) == 1 and len(m.v) == 3
+    assert np.allclose(m.normales_cara(), [[0, 0, 1]])
+    p.write_text(
+        "solid t\n facet normal 0 0 1\n  outer loop\n"
+        "   vertex 1 0 0\n   vertex 1 0 0\n   vertex 0 1 0\n  endloop\n endfacet\nendsolid t\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ErrorDeEntrada):
+        leer_stl(str(p))
+
+
 def test_icp_no_inventa_covarianza_en_grados_libres():
     m, _ = _cad(nx=5, ny=5, plano=True)
     p = m.muestrear(40) + [0.0, 0.0, 50.0]

@@ -366,3 +366,163 @@ def test_la_rueda_del_raton_no_cambia_los_selectores(ventana):
     )
     W.QApplication.sendEvent(combo, evento)
     assert combo.currentText() == antes
+
+
+def test_cad_step_lista_cuerpos_y_viaja_en_config_y_proyecto(ventana, tmp_path):
+    gmsh = pytest.importorskip("gmsh")
+    import re
+
+    stp = tmp_path / "parabrisas.stp"
+    gmsh.initialize(interruptible=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.addBox(0, 0, 0, 10, 10, 1)
+        gmsh.model.occ.addBox(0, 0, 1, 10, 10, 1)
+        gmsh.model.occ.synchronize()
+        gmsh.write(str(stp))
+    finally:
+        gmsh.finalize()
+    nombres = iter(["HUD_Innenscheibe", "HUD_Aussenscheibe"])
+    stp.write_text(
+        re.sub(
+            r"MANIFOLD_SOLID_BREP\('[^']*'",
+            lambda _: f"MANIFOLD_SOLID_BREP('{next(nombres)}'",
+            stp.read_text(encoding="latin-1"),
+        ),
+        encoding="latin-1",
+    )
+    cfg = {"mediciones": "m.npz", "cad": stp.name, "registro": {"modo": "fijo"},
+           "calibracion": {"archivo": "a.npz"}}
+    ruta = tmp_path / "config.json"
+    ruta.write_text(json.dumps(cfg))
+    ventana.restaurar(tmp_path)
+    ventana._rutas["config"].setText(str(ruta))
+    ventana._cargar_config(ruta)
+    elementos = [ventana.cuerpo_step.itemText(i) for i in range(ventana.cuerpo_step.count())]
+    assert elementos == ["HUD_Innenscheibe", "HUD_Aussenscheibe"]
+    assert ventana.cuerpo_step.currentText() == "HUD_Aussenscheibe"  # exterior preseleccionado
+    assert ventana.cuerpo_step.isEnabled() and not ventana.unidad_stl.isEnabled()
+    ventana.cuerpo_step.setCurrentText("HUD_Innenscheibe")
+    ventana.cara_step.setCurrentIndex(ventana.cara_step.findData("-"))
+    ventana.tolerancia_step.setValue(0.5)
+    efectivo = json.loads(ventana._preparar_config().read_text())
+    assert efectivo["cad_cuerpo"] == "HUD_Innenscheibe"
+    assert (efectivo["cad_cara"], efectivo["cad_tolerancia_um"], efectivo["escala_cad"]) == ("-", 0.5, 1.0)
+    ventana.guardar()
+    ventana.cuerpo_step.setCurrentText("HUD_Aussenscheibe")
+    ventana.cara_step.setCurrentIndex(0)
+    ventana.restaurar(tmp_path)
+    assert ventana.cuerpo_step.currentText() == "HUD_Innenscheibe"
+    assert ventana.cara_step.currentData() == "-" and ventana.tolerancia_step.value() == 0.5
+
+
+def test_aviso_largo_se_separa_y_desplaza(ventana, app):
+    registro = "\n".join(f'{{"progreso": 0.{i:02d}, "mensaje": "Localizando interfaces"}}' for i in range(150))
+    ventana._error("La rejilla sale del CAD.\nDetalle técnico:\n" + registro, "Traceback …")
+    app.processEvents()
+    caja = ventana._ultimo_error
+    assert caja.texto.toPlainText() == "La rejilla sale del CAD."
+    assert ventana.validacion_texto.toPlainText() == "La rejilla sale del CAD."
+    assert "Localizando interfaces" in caja.detalle.toPlainText()
+    assert "Traceback" in caja.detalle.toPlainText()
+    assert not caja.detalle.isVisible()
+    caja.ver_detalle.click()
+    app.processEvents()
+    assert caja.detalle.isVisible()
+    assert caja.detalle.verticalScrollBar().maximum() > 0  # se desplaza en vez de crecer
+    pantalla = caja.screen().availableGeometry()
+    assert caja.height() <= pantalla.height()
+    caja.accept()
+
+
+def test_ejemplo_sobre_cad_pide_cad_primero(ventana, app):
+    ventana._rutas["cad"].setText("")
+    ventana.generar_ejemplo_cad()
+    app.processEvents()
+    assert "Seleccione primero un archivo CAD" in ventana._ultimo_error.texto.toPlainText()
+    ventana._ultimo_error.accept()
+
+
+def test_ejemplo_sobre_cad_relee_cuerpos_si_la_ruta_se_escribio_a_mano(ventana, tmp_path):
+    gmsh = pytest.importorskip("gmsh")
+    import re
+
+    stp = tmp_path / "ensamble.stp"
+    gmsh.initialize(interruptible=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.addBox(0, 0, 0, 10, 10, 1)
+        gmsh.model.occ.addBox(0, 0, 1, 10, 10, 1)
+        gmsh.model.occ.synchronize()
+        gmsh.write(str(stp))
+    finally:
+        gmsh.finalize()
+    nombres = iter(["HUD_Innenscheibe", "HUD_Aussenscheibe"])
+    stp.write_text(
+        re.sub(r"MANIFOLD_SOLID_BREP\('[^']*'", lambda _: f"MANIFOLD_SOLID_BREP('{next(nombres)}'",
+               stp.read_text(encoding="latin-1")),
+        encoding="latin-1",
+    )
+    ventana.proyecto = tmp_path
+    ventana._rutas["cad"].setText(str(stp))  # sin editingFinished: la lista sigue vacía
+    llamadas = []
+    ventana._tarea = lambda funcion, callback, *a, **k: llamadas.append(k)
+    ventana.generar_ejemplo_cad()
+    assert llamadas and llamadas[0]["cuerpo"] == "HUD_Aussenscheibe"
+
+
+def test_datos_de_capas_automaticos_desde_el_cad(ventana, app, tmp_path):
+    gmsh = pytest.importorskip("gmsh")
+    import re
+
+    stp = tmp_path / "laminado.stp"
+    gmsh.initialize(interruptible=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        occ = gmsh.model.occ
+        occ.addBox(0, 0, -2.1, 100, 50, 2.1)
+        pvb = occ.addBox(0, 0, 0, 100, 50, 3)
+        tapa = occ.addBox(-50, -10, 0.76, 300, 70, 10)
+        occ.rotate([(3, tapa)], 0, 0, 0.76, 0, 1, 0, -0.0005)
+        occ.cut([(3, pvb)], [(3, tapa)])
+        interior = occ.addBox(0, 0, 0.76, 100, 50, 1.6)
+        occ.rotate([(3, interior)], 0, 0, 0.76, 0, 1, 0, -0.0005)
+        occ.synchronize()
+        gmsh.write(str(stp))
+    finally:
+        gmsh.finalize()
+    nombres = iter(["HUD_Aussenscheibe", "HUD_A-PVB-Folie", "HUD_Innenscheibe"])
+    stp.write_text(
+        re.sub(r"MANIFOLD_SOLID_BREP\('[^']*'", lambda _: f"MANIFOLD_SOLID_BREP('{next(nombres)}'",
+               stp.read_text(encoding="latin-1")),
+        encoding="latin-1",
+    )
+    cfg = {"mediciones": "m.npz", "cad": stp.name, "registro": {"modo": "fijo"},
+           "calibracion": {"archivo": "a.npz"}, "cuna": {"w_nom": 0.35, "tol": 0.1},
+           "capas": {"d_nom": [2000, 700, 1500], "tol_d": [10, 25, 10], "ng_prior": [1.5, 1.48, 1.5],
+                     "grupos": ["vidrio", "pvb", "vidrio"]}}
+    ruta = tmp_path / "config.json"
+    ruta.write_text(json.dumps(cfg))
+    ventana.restaurar(tmp_path)
+    ventana._rutas["config"].setText(str(ruta))
+    ventana._cargar_config(ruta)
+    assert ventana.tolerancias.item(1, 1).text() == "700"
+
+    ventana._fijar_origen_capas("cad")  # dispara la lectura en segundo plano
+    esperar(app, lambda: ventana._capas_cad_vigentes() is not None, segundos=120)
+    esperar(app, lambda: not ventana.trabajador.isRunning(), segundos=10)
+    assert ventana._capas_cad_vigentes() is not None
+    assert float(ventana.tolerancias.item(0, 1).text()) == pytest.approx(2100, abs=0.5)
+    assert float(ventana.tolerancias.item(2, 1).text()) == pytest.approx(1600, abs=0.5)
+    assert not ventana.tolerancias.item(1, 1).flags() & ventana.tolerancias.item(1, 1).flags().ItemIsEditable
+    assert ventana.cuna_nom.value() == pytest.approx(0.5, abs=0.01) and not ventana.cuna_nom.isEnabled()
+    assert "HUD_A-PVB-Folie" in ventana.capas_cad_resumen.text()
+    efectivo = ventana._config_efectiva()
+    assert efectivo["capas_origen"] == "cad"
+    assert len(efectivo["capas"]["gradiente_nominal"][1]) == 3
+    assert efectivo["capas"]["tol_d"] == [10, 25, 10]  # las tolerancias siguen siendo las suyas
+    assert efectivo["cuna"]["tol"] == 0.1
+
+    ventana._fijar_origen_capas("manual")
+    assert ventana.tolerancias.item(1, 1).text() == "700" and ventana.cuna_nom.isEnabled()
+    assert ventana._config_efectiva()["capas"]["d_nom"] == [2000, 700, 1500]

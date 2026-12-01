@@ -91,6 +91,7 @@ def validar_proyecto(config_path):
             raise ErrorProyecto(
                 f"No se encontró el archivo {nombre}: {q}. Seleccione su ubicación actual."
             )
+    _validar_cad_step(c, p.parent)
     for key in ("instrumento", "capas", "cuna", "registro"):
         if not isinstance(c[key], dict):
             raise ErrorProyecto(f"{key} debe ser un objeto JSON.")
@@ -108,6 +109,37 @@ def validar_proyecto(config_path):
             "Covarianza de pose no disponible; no se decide desviación absoluta con incertidumbre completa."
         )
     return avisos
+
+
+def _validar_cad_step(c, base):
+    from motor.geometria.step import CARAS, es_step, listar_cuerpos_step
+
+    if not es_step(c["cad"]):
+        return
+    import importlib.util
+
+    if importlib.util.find_spec("gmsh") is None:
+        raise ErrorProyecto(
+            "Para leer STEP se necesita gmsh. Ejecute: pip install -r requirements.txt"
+        )
+    ruta = Path(c["cad"])
+    ruta = ruta if ruta.is_absolute() else base / ruta
+    try:
+        nombres = [cuerpo.nombre for cuerpo in listar_cuerpos_step(ruta)]
+    except ValueError as exc:
+        raise ErrorProyecto(str(exc)) from exc
+    cuerpo = c.get("cad_cuerpo")
+    if not cuerpo and len(nombres) > 1:
+        raise ErrorProyecto("El STEP tiene varios cuerpos. Elija la capa en «Cuerpo del STEP».")
+    if cuerpo and cuerpo not in nombres:
+        raise ErrorProyecto(
+            f"El cuerpo «{cuerpo}» no está en el STEP. Elija uno de la lista «Cuerpo del STEP»."
+        )
+    if c.get("cad_cara", "auto") not in CARAS:
+        raise ErrorProyecto(f"cad_cara debe ser una de: {', '.join(CARAS)}.")
+    tol = c.get("cad_tolerancia_um", 1.0)
+    if not isinstance(tol, (int, float)) or not tol > 0:
+        raise ErrorProyecto("cad_tolerancia_um debe ser un número mayor que 0.")
 
 
 def cargar_resultado(informe_path):
@@ -261,6 +293,60 @@ def generar_ejemplo(carpeta, progreso=None, cancelar=None, semilla=0):
     return _motor(
         "ejemplo",
         {"carpeta": str(Path(carpeta).resolve()), "semilla": int(semilla)},
+        progreso,
+        cancelar,
+    )
+
+
+def generar_ejemplo_cad(
+    carpeta,
+    cad,
+    cuerpo=None,
+    cara="auto",
+    tolerancia_um=1.0,
+    escala_cad=1.0,
+    semilla=None,
+    progreso=None,
+    cancelar=None,
+):
+    """Escenario sintético sobre el CAD dado; semilla aleatoria si no se indica."""
+    import secrets
+
+    cad = Path(cad)
+    if not cad.is_file():
+        raise ErrorProyecto(f"No existe el CAD: {cad}")
+    semilla = secrets.randbelow(1_000_000) if semilla is None else int(semilla)
+    return _motor(
+        "ejemplo_cad",
+        {
+            "carpeta": str(Path(carpeta).resolve()),
+            "cad": str(cad.resolve()),
+            "cuerpo": cuerpo,
+            "cara": cara or "auto",
+            "tolerancia_um": float(tolerancia_um),
+            "escala_cad": float(escala_cad),
+            "semilla": semilla,
+        },
+        progreso,
+        cancelar,
+    )
+
+
+def capas_desde_cad(cad, cuerpo=None, cara="auto", progreso=None, cancelar=None):
+    """Capas del laminado leídas del STEP: {"info": detalle, "config": claves a fusionar}."""
+    from motor.geometria.step import es_step
+
+    cad = Path(cad)
+    if not cad.is_file():
+        raise ErrorProyecto(f"No existe el CAD: {cad}")
+    if not es_step(cad):
+        raise ErrorProyecto(
+            "Para leer las capas del CAD hace falta un STEP con un cuerpo por capa; "
+            "un STL solo trae una superficie. Use el modo manual."
+        )
+    return _motor(
+        "capas_cad",
+        {"cad": str(cad.resolve()), "cuerpo": cuerpo, "cara": cara or "auto"},
         progreso,
         cancelar,
     )
@@ -430,6 +516,35 @@ def _trabajar(accion, s):
         Path(p).write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         guardar_proyecto(s["carpeta"], {"config_path": str(Path(p).resolve())})
         return {"config_path": str(Path(p).resolve())}
+    if accion == "ejemplo_cad":
+        from motor.analisis.demo_cad import generar_desde_cad
+
+        _evento(0.01, "Generando ejemplo sintético sobre el CAD: no son mediciones reales")
+        p = generar_desde_cad(
+            s["carpeta"],
+            s["cad"],
+            cuerpo=s.get("cuerpo"),
+            cara=s.get("cara", "auto"),
+            tolerancia_um=s.get("tolerancia_um", 1.0),
+            escala_stl=s.get("escala_cad", 1.0),
+            semilla=s["semilla"],
+            progreso=_evento,
+        )
+        guardar_proyecto(s["carpeta"], {"config_path": str(Path(p).resolve())})
+        return {"config_path": str(Path(p).resolve()), "semilla": s["semilla"]}
+    if accion == "capas_cad":
+        from motor.geometria.step import capas_desde_step, config_capas_desde_cad
+
+        _evento(0.02, "Leyendo las capas del CAD")
+        mensajes = iter([0.05 + 0.85 * i / 40 for i in range(40)])
+        info = capas_desde_step(
+            s["cad"],
+            s.get("cuerpo"),
+            s.get("cara", "auto"),
+            progreso=lambda t: _evento(next(mensajes, 0.9), t),
+        )
+        _evento(1, "Capas leídas del CAD")
+        return {"info": info, "config": config_capas_desde_cad(info)}
     if accion == "analizar":
         from motor.analisis.pipeline import ejecutar_desde_config
 

@@ -466,6 +466,7 @@ def _generar_vistas(p, informe, opciones=None, tipo=None, destino=None):
             )
         )
     )
+    con_estado = not opciones.get("para_interfaz", False)
     if tipo == "mapa":
         if opciones.get("mapa"):
             fig = figura_mapa(
@@ -474,6 +475,8 @@ def _generar_vistas(p, informe, opciones=None, tipo=None, destino=None):
                 mapa=opciones["mapa"],
                 capa=opciones.get("capa", 1),
                 interfaz=opciones.get("interfaz", 1),
+                ideal=bool(opciones.get("ideal", False)),
+                con_estado=con_estado,
             )
             fig.savefig(destino, dpi=130)
             from matplotlib import pyplot as plt
@@ -492,6 +495,7 @@ def _generar_vistas(p, informe, opciones=None, tipo=None, destino=None):
             exageracion=(
                 opciones.get("exageracion") if (opciones.get("exageracion") or 1) > 1 else None
             ),
+            con_estado=con_estado,
         )
     else:
         permitidas = {"mapa", "capa", "interfaz", "exageracion", "explotada", "usar_pyvista"}
@@ -500,6 +504,7 @@ def _generar_vistas(p, informe, opciones=None, tipo=None, destino=None):
             mapas,
             destino,
             off_screen=True,
+            con_estado=con_estado,
             **{k: v for k, v in opciones.items() if k in permitidas},
         )
     return str(resultado or destino)
@@ -606,9 +611,19 @@ def _trabajar(accion, s):
         d = Path(s["destino"])
         d.mkdir(parents=True, exist_ok=True)
         formatos = set(s["formatos"])
-        permitidos = {"json", "npz", "png", "stl", "pdf"}
+        permitidos = {"json", "npz", "png", "stl", "pdf", "comparacion"}
         if formatos - permitidos:
             raise ErrorProyecto("Formato de exportación desconocido.")
+        if "comparacion" in formatos:
+            import numpy as np
+
+            from motor.salida.visualizacion import REANALIZAR
+
+            with np.load(p.parent / "mapas.npz", allow_pickle=False) as mapas_npz:
+                if "d_nominal" not in mapas_npz.files or "w_nominal" not in mapas_npz.files:
+                    raise ErrorProyecto(
+                        f"{REANALIZAR}: este resultado no guarda los mapas nominales."
+                    )
         _evento(0.1, "Exportando resultados con sus condiciones")
         if "json" in formatos:
             (d / "informe.json").write_text(
@@ -630,6 +645,11 @@ def _trabajar(accion, s):
                     destino=d
                     / ({"mapa": "mapas.png", "3d": "vista_3d.png", "corte": "corte.png"}[tipo]),
                 )
+        if "comparacion" in formatos:
+            from motor.salida.visualizacion import crear_comparaciones
+
+            _evento(0.5, "Exportando la comparación con el vidrio perfecto")
+            crear_comparaciones(inf, p.parent / "mapas.npz", d / "comparacion")
         if "stl" in formatos:
             from motor.geometria.exportar_cad import exportar_stl
             from motor.salida.visualizacion import cargar_mapas

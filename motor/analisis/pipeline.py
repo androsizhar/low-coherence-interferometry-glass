@@ -23,6 +23,7 @@ from motor.geometria.cad import (
     Malla,
     ResultadoRegistro,
     Transformacion,
+    contorno_xy,
     interfaces_nominales,
     registrar_icp,
 )
@@ -386,6 +387,8 @@ class Resultado:
     interfaces_nominales: Optional[np.ndarray] = None
     mascara_puntos: Optional[np.ndarray] = None
     w_nom_mapa: Optional[np.ndarray] = None
+    d_nominal_mapa: Optional[np.ndarray] = None
+    contorno_cad: Optional[np.ndarray] = None
 
 
 def ejecutar(
@@ -683,6 +686,8 @@ def ejecutar(
         P_fuera_d=Pd,
         P_fuera_w=Pw,
         w_nom_mapa=w_nom_mapa,
+        d_nominal_mapa=np.moveaxis(np.asarray(nominal_grilla, float), -1, 0),
+        contorno_cad=contorno_xy(malla_cad),
         falla_d=falla_d,
         falla_w=falla_w,
         interfaces=interfaces,
@@ -879,6 +884,17 @@ def guardar(
         tol_d=soportado(res.tol_d_mapa),
         tol_w=soportado(res.tol_w_mapa),
         tol_delta=np.empty(0) if res.tol_delta_mapa is None else soportado(res.tol_delta_mapa),
+        contorno_cad=np.empty((0, 2, 2)) if res.contorno_cad is None else res.contorno_cad,
+        d_nominal=(
+            np.full_like(res.d_media, np.nan)
+            if res.d_nominal_mapa is None
+            else soportado(res.d_nominal_mapa)
+        ),
+        w_nominal=soportado(
+            np.full(res.Xg.shape, float(cfg.w_nom))
+            if res.w_nom_mapa is None
+            else np.broadcast_to(res.w_nom_mapa, res.Xg.shape)
+        ),
     )
     mask = res.mascara_soporte
     informe = {

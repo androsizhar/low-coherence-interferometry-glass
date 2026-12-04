@@ -5,12 +5,24 @@ from motor.estado import condicion_pose
 from motor.interfaz.componentes import (
     agregar_fila,
     boton,
+    info,
     numero,
+    seccion,
     tabla,
     texto,
     zona_texto,
 )
 from motor.interfaz.qt import QtWidgets as W
+
+
+def _nota(texto_nota, detalle):
+    fila = W.QHBoxLayout()
+    etiqueta = W.QLabel(texto_nota)
+    etiqueta.setObjectName("nota")
+    etiqueta.setWordWrap(True)
+    fila.addWidget(etiqueta, 1)
+    fila.addWidget(info(detalle))
+    return fila
 
 
 def _porcentaje(fraccion):
@@ -19,13 +31,35 @@ def _porcentaje(fraccion):
 
 class PestanaCalidad:
     def _crear_calidad(self, disposicion):
+        capas, interior = seccion("Capas del vidrio laminado (exterior → interior)")
+        interior.addLayout(
+            _nota(
+                "Una fila por capa, en el orden en que la luz las atraviesa: vidrio exterior, "
+                "lámina de PVB y vidrio interior.",
+                "Espesor nominal: espesor de diseño de la capa (µm). En modo automático se lee "
+                "del CAD y no se edita aquí.\nTolerancia ±: desviación admitida respecto del "
+                "nominal (µm). Un punto está fuera si la probabilidad de exceder la tolerancia "
+                "supera el 5 %.",
+            )
+        )
         self.tolerancias = tabla(
             ["Capa", "Espesor nominal (µm)", "Tolerancia ± (µm)"], editable=True
         )
         for nombre in ("Vidrio exterior", "PVB", "Vidrio interior"):
             agregar_fila(self.tolerancias, [nombre, "", ""])
         self.tolerancias.setMaximumHeight(150)
-        disposicion.addWidget(self.tolerancias)
+        interior.addWidget(self.tolerancias)
+        disposicion.addWidget(capas)
+
+        cuna, interior = seccion("Cuña del PVB")
+        interior.addLayout(
+            _nota(
+                "Variación de espesor del PVB a lo ancho del vidrio, que evita la imagen doble "
+                "del HUD.",
+                "Cuña nominal: pendiente de diseño, con signo (mrad). Tolerancia ±: variación "
+                "admitida (mrad).",
+            )
+        )
         formulario = W.QFormLayout()
         self.cuna_nom = numero(0.0, -1000, 1000, 5)
         self.cuna_tol = numero(0.1, 0, 1000, 5)
@@ -33,10 +67,34 @@ class PestanaCalidad:
             control.setMaximumWidth(180)
         formulario.addRow("Cuña nominal firmada (mrad)", self.cuna_nom)
         formulario.addRow("Tolerancia de cuña ± (mrad)", self.cuna_tol)
-        disposicion.addLayout(formulario)
-        boton("Aplicar y volver a analizar", self.aplicar_tolerancias, disposicion)
+        interior.addLayout(formulario)
+        disposicion.addWidget(cuna)
+
+        fila = W.QHBoxLayout()
+        aplicar = boton("Aplicar y volver a analizar", self.aplicar_tolerancias, fila)
+        aplicar.setObjectName("primario")
+        fila.addWidget(
+            info("Guarda estas tolerancias en la configuración del proyecto y repite el análisis.")
+        )
+        fila.addStretch()
+        disposicion.addLayout(fila)
+
+        resumen, interior = seccion("Resumen de tolerancias")
+        interior.addLayout(
+            _nota(
+                "Qué parte de la zona medida queda fuera de tolerancia.",
+                "Capas y cuña: porcentaje de puntos de la rejilla cuya probabilidad de estar "
+                "fuera de tolerancia supera el 5 %.\n"
+                "interfaz_0 a interfaz_3 (superficie exterior → interior): probabilidad media "
+                "de que la superficie se aleje del CAD más que su tolerancia. Valores "
+                "diminutos (p. ej. 1e-20) significan prácticamente cero.\n"
+                "Pose: cómo se colocó la pieza respecto del CAD; con covarianza 0 es un caso "
+                "ideal que no incluye el error de montaje real.",
+            )
+        )
         self.calidad_resumen = zona_texto(pista="Fracción de nodos fuera de tolerancia")
-        disposicion.addWidget(self.calidad_resumen)
+        interior.addWidget(self.calidad_resumen)
+        disposicion.addWidget(resumen, 1)
 
     def _mostrar_calidad(self, informe):
         lineas = []

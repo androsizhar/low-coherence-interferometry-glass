@@ -2,12 +2,10 @@ import sys
 import traceback
 from pathlib import Path
 
-from motor.estado import ETIQUETA_HUD, condicion_pose, veredicto
 from motor.interfaz.componentes import FUENTE_FIJA, Trabajador
 from motor.interfaz.pestana_calibracion import PestanaCalibracion
 from motor.interfaz.pestana_calidad import PestanaCalidad
 from motor.interfaz.pestana_exportar import PestanaExportar
-from motor.interfaz.pestana_gemelo import PestanaGemelo
 from motor.interfaz.pestana_proyecto import PestanaProyecto
 from motor.interfaz.pestana_resultados import PestanaResultados
 from motor.interfaz.qt import QtCore as C
@@ -15,7 +13,8 @@ from motor.interfaz.qt import QtGui as G
 from motor.interfaz.qt import QtWidgets as W
 from motor.interfaz.tema import hoja_de_estilo
 
-PESTAÑAS_BLOQUEADAS = (0, 3, 4, 5)
+TITULO = "Inspector de Calidad y Geometría"
+PESTAÑAS_BLOQUEADAS = ("Proyecto", "Calidad", "Exportar")
 SEPARADOR_DETALLE = "\nDetalle técnico:\n"
 
 
@@ -84,19 +83,19 @@ class VentanaPrincipal(
     PestanaCalibracion,
     PestanaResultados,
     PestanaCalidad,
-    PestanaGemelo,
     PestanaExportar,
     W.QMainWindow,
 ):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Vitro · Gemelo digital")
+        self.setWindowTitle(TITULO)
         self.setMinimumSize(1280, 800)
         self.resize(1440, 920)
         self.proyecto = None
         self.resultado_actual = None
         self.trabajador = None
         self._callback = None
+        self._pendiente = None
         self._tema_oscuro = False
         self._imagenes_vista = {}
         self._huecos = []
@@ -110,12 +109,12 @@ class VentanaPrincipal(
         raiz.setContentsMargins(20, 14, 20, 12)
 
         cabecera = W.QHBoxLayout()
-        self.veredicto = W.QLabel("Estado: sin análisis")
-        self.veredicto.setObjectName("estado_resultado")
+        self.titulo = W.QLabel(TITULO)
+        self.titulo.setObjectName("titulo")
         self.tema = W.QPushButton("Modo oscuro")
         self.tema.clicked.connect(lambda: self.aplicar_tema(not self._tema_oscuro))
+        cabecera.addWidget(self.titulo)
         cabecera.addStretch()
-        cabecera.addWidget(self.veredicto)
         cabecera.addWidget(self.tema)
         raiz.addLayout(cabecera)
 
@@ -124,9 +123,8 @@ class VentanaPrincipal(
         pestañas = (
             ("Proyecto", self._crear_proyecto),
             ("Calibración", self._crear_calibracion),
-            ("Resultados", self._crear_resultados),
             ("Calidad", self._crear_calidad),
-            ("Gemelo", self._crear_gemelo),
+            ("Resultados", self._crear_resultados),
             ("Exportar", self._crear_exportar),
         )
         for nombre, construir in pestañas:
@@ -142,7 +140,7 @@ class VentanaPrincipal(
         raiz.addWidget(self.tabs, 1)
 
         pie = W.QHBoxLayout()
-        self.estado = W.QLabel("Abra una carpeta de proyecto o genere un ejemplo")
+        self.estado = W.QLabel("Suba el CAD y elija datos reales o sintéticos")
         self.barra = W.QProgressBar()
         self.barra.setRange(0, 100)
         self.barra.setMaximumWidth(300)
@@ -157,7 +155,7 @@ class VentanaPrincipal(
 
     def _crear_atajos(self):
         atajos = (
-            ("Ctrl+O", self.abrir_carpeta),
+            ("Ctrl+O", self.seleccionar_carpeta_datos),
             ("Ctrl+S", self.guardar),
             ("Ctrl+R", self.analizar),
             ("Escape", self.cancelar),
@@ -209,9 +207,16 @@ class VentanaPrincipal(
 
     def _bloquear(self, bloqueado):
         self.analizar_btn.setEnabled(not bloqueado)
-        for indice in PESTAÑAS_BLOQUEADAS:
-            self.tabs.widget(indice).setEnabled(not bloqueado)
+        for nombre in PESTAÑAS_BLOQUEADAS:
+            self.tabs.widget(self._indice(nombre)).setEnabled(not bloqueado)
         self.cancelar_btn.setEnabled(bloqueado)
+
+    def _indice(self, nombre):
+        """Índice de la pestaña por su texto: el orden puede cambiar sin tocar el código."""
+        for indice in range(self.tabs.count()):
+            if self.tabs.tabText(indice) == nombre:
+                return indice
+        raise KeyError(nombre)
 
     def _progreso(self, fraccion, mensaje):
         self.barra.setValue(max(0, min(100, round(fraccion * 100))))
@@ -238,23 +243,13 @@ class VentanaPrincipal(
             self.estado.setText("Cancelando…")
 
     def mostrar_resultado(self, resultado):
-        anterior = (self.resultado_actual or {}).get("informe_path")
-        if anterior != resultado.get("informe_path"):
-            self._imagenes_vista = {}
+        self._imagenes_vista = {}  # un análisis nuevo invalida las vistas generadas
         self.resultado_actual = resultado
         informe = resultado["informe"]
-        self._mostrar_estado(informe)
         self._mostrar_calibracion(informe)
         self._mostrar_resumen(informe)
         self._mostrar_calidad(informe)
         self._mostrar_imagen()
-
-    def _mostrar_estado(self, informe):
-        self.veredicto.setText(f"Estado: {veredicto(informe)}")
-        detalles = list(informe.get("motivos_no_concluyente") or [])
-        detalles += [str(b).replace("_", " ") for b in informe.get("banderas", [])]
-        detalles += [f"Desviación CAD: {condicion_pose(informe)}", f"HUD: {ETIQUETA_HUD}"]
-        self.veredicto.setToolTip("\n".join(detalles))
 
     def closeEvent(self, evento):
         if self.trabajador and self.trabajador.isRunning():
@@ -267,7 +262,7 @@ class VentanaPrincipal(
 
 def ejecutar(proyecto=None, informe=None):
     app = W.QApplication.instance() or W.QApplication(sys.argv[:1])
-    app.setApplicationName("Vitro · Gemelo digital")
+    app.setApplicationName(TITULO)
     ventana = VentanaPrincipal()
     if proyecto:
         ruta = Path(proyecto)

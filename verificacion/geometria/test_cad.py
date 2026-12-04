@@ -3,6 +3,7 @@ import pytest
 
 from motor.geometria.cad import (
     Malla,
+    contorno_xy,
     _rodrigues,
     escribir_stl,
     interfaces_nominales,
@@ -278,3 +279,19 @@ def test_stl_binario_rechaza_triangulos_que_colapsan_por_precision(tmp_path):
     with pytest.raises(ErrorDeEntrada):
         escribir_stl(str(ruta), m)
     assert not ruta.exists()
+
+
+def test_contorno_xy_de_grilla_es_su_perimetro():
+    X, Y = np.meshgrid(np.arange(4.0), np.arange(3.0))
+    c = contorno_xy(malla_desde_grilla(X, Y, X * 0))
+    assert c.shape == (2 * (3 + 2), 2, 2)
+    borde = {(x, y) for x in range(4) for y in range(3) if x in (0, 3) or y in (0, 2)}
+    assert set(map(tuple, c.reshape(-1, 2))) <= borde
+
+
+def test_contorno_xy_suelda_vertices_duplicados():
+    X, Y = np.meshgrid(np.arange(3.0), np.arange(3.0))
+    m = malla_desde_grilla(X, Y, X * 0)
+    v = m.v[m.f.ravel()]
+    sin_soldar = Malla(v, np.arange(len(v)).reshape(-1, 3))
+    assert contorno_xy(sin_soldar).shape == (8, 2, 2)

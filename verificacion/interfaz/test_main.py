@@ -7,7 +7,7 @@ import pytest
 import main
 from motor.analisis.pipeline import imprimir_resumen
 
-RAIZ = Path(__file__).resolve().parent.parent
+RAIZ = Path(__file__).resolve().parents[2]
 
 
 def test_parser_reconoce_todas_las_ordenes():

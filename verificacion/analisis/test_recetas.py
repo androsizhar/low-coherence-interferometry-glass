@@ -143,14 +143,14 @@ def test_cli_escribe_json_estricto_y_ejemplo_funciona(tmp_path):
     texto = salida.read_text()
     assert "Infinity" not in texto and "NaN" not in texto
     assert json.loads(texto)["base"]["sensibilidad_sin_prior_indice"]["sigma"] == [None] * 6
-    raiz = Path(__file__).resolve().parents[1]
+    raiz = Path(__file__).resolve().parents[2]
     proceso = subprocess.run(
         [
             sys.executable,
             "-m",
             "motor.analisis.recetas",
             "--config",
-            str(raiz / "ejemplos" / "recetas.json"),
+            str(raiz / "ejemplos" / "recetas" / "recetas.json"),
             "--salida",
             str(tmp_path / "ejemplo.json"),
         ],

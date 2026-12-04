@@ -1,26 +1,52 @@
-from motor.interfaz.componentes import (
-    agregar_fila,
-    matriz_texto,
-    seccion,
-    tabla,
-    zona_texto,
-)
+from motor.interfaz.componentes import agregar_fila, info, seccion, tabla
+
+
+def _ayuda(texto, detalle):
+    """Línea de explicación breve con un ícono que amplía el significado de cada columna."""
+    from motor.interfaz.qt import QtWidgets as W
+
+    contenedor = W.QWidget()
+    fila = W.QHBoxLayout(contenedor)
+    fila.setContentsMargins(0, 0, 0, 0)
+    etiqueta = W.QLabel(texto)
+    etiqueta.setObjectName("nota")
+    etiqueta.setWordWrap(True)
+    fila.addWidget(etiqueta, 1)
+    fila.addWidget(info(detalle))
+    return contenedor
 
 
 class PestanaCalibracion:
     def _crear_calibracion(self, disposicion):
-        muestra_a, interior = seccion("Muestra A · espesor conocido")
+        muestra_a, interior = seccion("Muestra A")
+        interior.addWidget(
+            _ayuda(
+                "Muestra de espesor conocido. Con ella se calibra el índice de grupo de cada "
+                "capa, que convierte el camino óptico medido en espesor.",
+                "Capa: 1 = vidrio exterior, 2 = PVB, 3 = vidrio interior.\n"
+                "n de grupo: índice de grupo calibrado.\n"
+                "Repetibilidad σa: dispersión de mediciones repetidas (µm).\n"
+                "σ relativa sistemática: incertidumbre relativa del índice calibrado.",
+            )
+        )
         self.tabla_a = tabla(
             ["Capa", "n de grupo", "Repetibilidad σa (µm)", "σ relativa sistemática"]
         )
         self.tabla_a.setMaximumHeight(150)
         interior.addWidget(self.tabla_a)
-        self.covarianza = zona_texto(altura=105, fija=True, pista="Covarianza del índice de grupo")
-        interior.addWidget(self.covarianza)
         disposicion.addWidget(muestra_a)
 
-        muestra_b, interior = seccion("Muestra B · contraste sin recalibrar")
-        self.tabla_b = tabla(["Capa", "Error (µm)", "σ combinada (µm)", "z", "Compatible"])
+        muestra_b, interior = seccion("Muestra B")
+        interior.addWidget(
+            _ayuda(
+                "Segunda muestra independiente. Se mide con la calibración de la muestra A, "
+                "sin reajustarla, para comprobar que esa calibración es válida.",
+                "Error: diferencia entre el espesor medido y el conocido (µm).\n"
+                "σ combinada: incertidumbre esperada de esa diferencia (µm).\n"
+                "Compatible: «sí» si el error es menor que 3 σ combinadas.",
+            )
+        )
+        self.tabla_b = tabla(["Capa", "Error (µm)", "σ combinada (µm)", "Compatible"])
         self.tabla_b.setMaximumHeight(150)
         interior.addWidget(self.tabla_b)
         disposicion.addWidget(muestra_b)
@@ -42,8 +68,6 @@ class PestanaCalibracion:
                     sistematica[j] if j < len(sistematica) else None,
                 ],
             )
-        encabezado = "Covarianza de n_g (adimensional²) · filas y columnas: capas 1, 2, 3"
-        self.covarianza.setPlainText(encabezado + "\n" + matriz_texto(calibracion.get("cov_ng")))
 
         validacion = informe.get("validacion", informe.get("validacion_cruzada", {}))
         self.tabla_b.setRowCount(0)
@@ -66,5 +90,5 @@ class PestanaCalibracion:
         for j, valor in enumerate(errores):
             agregar_fila(
                 self.tabla_b,
-                [j + 1, valor, elemento(combinada, j), elemento(z, j), elemento(compatible, j)],
+                [j + 1, valor, elemento(combinada, j), elemento(compatible, j)],
             )

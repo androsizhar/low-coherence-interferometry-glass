@@ -1,4 +1,4 @@
-# Vitro · Gemelo digital de vidrio laminado
+# Inspector de Calidad y Geometría · vidrio laminado
 
 Reconstruye de forma no destructiva el espesor y el índice de refracción de cada capa de un vidrio laminado (vidrio / PVB / vidrio) a partir de interferometría de baja coherencia, genera la geometría 3D de cada interfaz y la compara con el CAD nominal. Permite evaluar recetas de materiales y espesores sin fabricarlas.
 
@@ -8,16 +8,22 @@ Doble clic en `iniciar.command` (macOS) o `iniciar.bat` (Windows). Requiere Pyth
 
 ## Uso
 
-En la pestaña **Proyecto**, elija una carpeta, pulse **Generar ejemplo** y luego **Analizar proyecto**.
+En la pestaña **Proyecto** elija **Datos reales** o **Datos sintéticos**:
+
+1. **CAD nominal**: suba primero el STEP o STL de la pieza (y, si es STEP, su cuerpo y cara).
+2. **Datos reales**: pulse **Seleccionar carpeta de datos…** y elija la carpeta con `config.json`; se llenan solos la configuración, las mediciones, las muestras A y B, la pose y la máscara. Los resultados se guardan en esa carpeta.
+   **Datos sintéticos**: pulse **Generar datos sintéticos**. Cada clic crea una carpeta nueva `~/Documents/Inspector de Calidad - Datos Sintéticos/<pieza>_<AAAA-MM-DD_HH-MM-SS>/` con datos simulados sobre el CAD.
+3. **Analizar proyecto**.
+
+Cada sección tiene un ícono **i**: al pasar el ratón explica qué es y de dónde sale.
 
 | Pestaña | Contenido |
 | --- | --- |
-| Proyecto | Archivos de medición, calibración, CAD, pose y máscara |
-| Calibración | Índice de grupo con la muestra A y contraste con la muestra B |
-| Resultados | Mapas de espesor, desviación contra CAD, cuña del PVB, vista 3D y corte |
-| Calidad | Tolerancias y fracción de nodos fuera de tolerancia |
-| Gemelo | Recetas virtuales: distinguibilidad, sensibilidad e imagen doble del HUD |
-| Exportar | STL (µm), PDF, JSON, NPZ y PNG con manifiesto SHA-256 |
+| Proyecto | CAD nominal, datos reales o sintéticos y análisis |
+| Calibración | Muestra A (índice de grupo) y Muestra B (comprobación sin recalibrar) |
+| Calidad | Tolerancias por capa y de cuña, y fracción de la zona fuera de tolerancia |
+| Resultados | Mapas sobre la silueta del parabrisas (resultado medido o vidrio perfecto), vista 3D y corte |
+| Exportar | STL (µm), PDF, JSON, NPZ, PNG y comparación con el vidrio perfecto (`comparacion/`, 7 PNG), con manifiesto SHA-256 |
 
 El STL no guarda unidades: está en µm, así que al importarlo en milímetros se aplica el factor 0.001.
 
@@ -25,7 +31,7 @@ El CAD nominal también puede ser un STEP (`.stp`/`.step`): se elige el sólido 
 
 **Datos de capas: Manual / Automático**: en modo automático, con un STEP que tenga un sólido por capa (vidrio exterior, PVB, vidrio interior), los espesores nominales, su variación y la cuña se leen del CAD y rellenan la pestaña Calidad; las tolerancias siguen siendo editables. Ver `documentacion/FORMATOS_DE_ENTRADA.md`.
 
-**Ejemplo sobre el CAD**: con un CAD seleccionado (y, si es STEP, su cuerpo y cara), el botón **Ejemplo sobre el CAD** crea `ejemplo_cad_<cuerpo>_<semilla>/` con mediciones, muestras de referencia A/B y `config.json` simulados sobre una zona elegida al azar de esa pieza. Cada pulsación usa una semilla nueva: cambian la zona (70–100 mm), la pieza respecto del diseño (que sale de las capas del STEP si las trae; si no, de valores de catálogo), un error de cuña de ±~0.03 µm/mm, ondulaciones de pocos µm, la forma, los índices y el ruido, y en ~30 % de los casos aparece un adelgazamiento local del PVB. La verdad usada queda en `escenario.json` y `verdad.npz` para compararla con el análisis. Son datos sintéticos, no mediciones.
+**Datos sintéticos**: con un CAD seleccionado (y, si es STEP, su cuerpo y cara), el botón **Generar datos sintéticos** crea una carpeta nueva en `~/Documents/Inspector de Calidad - Datos Sintéticos/` con mediciones, muestras de referencia A/B y `config.json` simulados sobre una zona elegida al azar de esa pieza. Cada pulsación usa una semilla nueva: cambian la zona (70–100 mm), la pieza respecto del diseño (que sale de las capas del STEP si las trae; si no, de valores de catálogo), un error de cuña de ±~0.03 µm/mm, ondulaciones de pocos µm, la forma, los índices y el ruido, y en ~30 % de los casos aparece un adelgazamiento local del PVB. La verdad usada queda en `escenario.json` y `verdad.npz` para compararla con el análisis. Son datos sintéticos, no mediciones.
 
 ## Línea de comandos
 
@@ -34,26 +40,36 @@ python main.py demo --salida salidas/demo
 python main.py ejemplo datos/pieza_ok --variante conforme
 python main.py ejemplo datos/pieza_defecto --variante defecto
 python main.py analizar config.json
-python main.py receta ejemplos/recetas.json --salida salidas/recetas.json
+python main.py receta ejemplos/recetas/recetas.json --salida salidas/recetas.json
 python main.py pdf informe.json mapas.npz informe.pdf
 ```
 
 ## Estructura
 
 ```
-main.py            punto de entrada
+main.py              punto de entrada (interfaz y línea de comandos)
+iniciar.command/.bat doble clic para abrir la interfaz
 motor/
-  medicion/        lectura de señales, picos, modelo óptico y simulador
-  metrologia/      calibración, espesor y diagnósticos
-  geometria/       CAD, superficies, soporte y exportación STL
-  analisis/        pipeline, calidad, gemelo, recetas y escenario de demostración
-  salida/          figuras y reporte PDF
-  interfaz/        ventana y pestañas (Qt)
-ejemplos/          receta de ejemplo, resultados de demostración y dos piezas simuladas (casos/)
-verificacion/      pruebas automáticas
-comprobaciones/    resultados de las pruebas por versión de Python
-documentacion/     instalación, formatos de entrada, alcance y protocolo de validación
+  medicion/          lectura de señales, picos, modelo óptico y simulador
+  metrologia/        calibración, espesor y diagnósticos
+  geometria/         CAD (STL/STEP), superficies, soporte y exportación STL
+  analisis/          pipeline, calidad, gemelo, recetas y escenarios sintéticos
+  salida/            figuras, nombres de capas y reporte PDF
+  interfaz/          ventana y pestañas (Qt)
+verificacion/        pruebas automáticas, agrupadas como motor/
+  medicion/ metrologia/ geometria/ analisis/ salida/ interfaz/
+ejemplos/
+  casos/             dos piezas simuladas ya analizadas (conforme y defecto)
+  resultados_demo/   resultado de la demostración
+  recetas/           receta de ejemplo para `main.py receta` y su resultado
+documentacion/
+  INSTALACION.md, FORMATOS_DE_ENTRADA.md, ALCANCE_Y_LIMITES.md, VALIDACION_REAL.md
+  capturas/          capturas de la interfaz actual
+  comprobaciones/    resultados de la suite de pruebas por entorno
+  desarrollo/        diseño y plan de los cambios de la interfaz
 ```
+
+Los datos sintéticos que genera la interfaz no se guardan aquí, sino en `~/Documents/Inspector de Calidad - Datos Sintéticos/`.
 
 ## Piezas simuladas para presentar
 

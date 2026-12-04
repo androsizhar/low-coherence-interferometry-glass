@@ -93,6 +93,17 @@ def test_archivos_de_salida(corrida):
     json.load(open(os.path.join(carpeta, "informe.json"), encoding="utf-8"))
 
 
+def test_mapas_guardan_contorno_y_nominales(corrida):
+    *_, carpeta = corrida
+    m = np.load(os.path.join(carpeta, "mapas.npz"))
+    assert m["contorno_cad"].ndim == 3 and m["contorno_cad"].shape[1:] == (2, 2)
+    assert len(m["contorno_cad"]) > 0
+    assert m["d_nominal"].shape == m["d_media"].shape
+    assert m["w_nominal"].shape == m["w"].shape
+    dentro = m["mascara_soporte"]
+    assert np.all(np.isfinite(m["d_nominal"][:, dentro]))
+
+
 def test_punto_danado_se_marca_y_se_excluye():
     cfg, demo = configuracion_demo()
     esc = D.generar_escenario(n_lado=9, ruido=0.01, semilla=3)

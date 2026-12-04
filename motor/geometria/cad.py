@@ -209,6 +209,22 @@ def malla_desde_grilla(X: np.ndarray, Y: np.ndarray, Z: np.ndarray) -> Malla:
     return Malla(v, f)
 
 
+def contorno_xy(malla: Malla, resolucion: float = 1e-3) -> np.ndarray:
+    """Aristas de borde de la malla proyectadas en planta x,y: forma (M, 2, 2).
+
+    Los vértices se sueldan por posición (redondeo a ``resolucion``) para que una
+    malla con vértices duplicados por cara no se tome entera como borde.
+    """
+    _, ids = np.unique(np.round(malla.v / resolucion).astype(np.int64), axis=0, return_inverse=True)
+    ids = ids.ravel()[malla.f]
+    aristas = np.sort(np.concatenate([ids[:, [0, 1]], ids[:, [1, 2]], ids[:, [2, 0]]]), axis=1)
+    unicas, cuenta = np.unique(aristas, axis=0, return_counts=True)
+    borde = unicas[cuenta == 1]
+    xy = np.zeros((ids.max() + 1, 2))
+    xy[ids.ravel()] = malla.v[malla.f.ravel(), :2]
+    return xy[borde]
+
+
 def interfaces_nominales(exterior: Malla, d_nom: Sequence[float]) -> List[Malla]:
     d_nom = np.asarray(d_nom, float)
     if (

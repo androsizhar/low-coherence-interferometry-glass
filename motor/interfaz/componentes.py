@@ -100,6 +100,26 @@ def numero(valor=0.0, minimo=-1e6, maximo=1e6, decimales=3):
     return c
 
 
+def info(texto):
+    """Ícono «i» pequeño que explica, al pasar el ratón, la parte de la interfaz a su lado."""
+    etiqueta = W.QLabel("i")
+    etiqueta.setObjectName("info")
+    etiqueta.setToolTip(texto)
+    etiqueta.setCursor(C.Qt.CursorShape.WhatsThisCursor)
+    return etiqueta
+
+
+def con_info(widget, texto):
+    """Fila horizontal: el control seguido de su ícono de ayuda."""
+    contenedor = W.QWidget()
+    fila = W.QHBoxLayout(contenedor)
+    fila.setContentsMargins(0, 0, 0, 0)
+    fila.addWidget(widget)
+    fila.addWidget(info(texto))
+    fila.addStretch()
+    return contenedor
+
+
 def seccion(titulo):
     grupo = W.QGroupBox(titulo)
     disposicion = W.QVBoxLayout(grupo)

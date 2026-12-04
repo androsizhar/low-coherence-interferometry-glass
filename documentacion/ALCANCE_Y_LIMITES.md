@@ -4,7 +4,7 @@
 
 ## Alcance implementado
 
-- GUI local de seis pestañas, texto en español, tema claro/oscuro, rutas, proyecto restaurable, selección de unidades, pose, máscaras y tolerancias; tablas de calibración A y contraste B, receta editable catálogo/Cauchy y exportación.
+- GUI local de cinco pestañas (Proyecto, Calibración, Calidad, Resultados, Exportar), texto en español, tema claro/oscuro, modos de datos reales y sintéticos, proyecto restaurable, selección de unidades, pose, máscaras y tolerancias; tablas de las muestras A y B, mapas sobre la silueta del CAD con comparación contra el vidrio perfecto, y exportación. La evaluación de recetas (gemelo) sigue disponible por línea de comandos (`main.py receta`), no en la interfaz.
 - Hilo Qt y proceso de cálculo separado; progreso y cancelación. Un análisis se publica al terminar; si se cancela conserva el resultado anterior. No hay servidor ni llamadas de red en los módulos del proyecto.
 - Etiquetas centrales en `estado.py`: no concluyente, condición de pose junto a desviaciones y HUD como predicción exploratoria. La compatibilidad de A/B nunca convierte por sí sola un resultado en aprobación.
 - Máscara explícita NPZ o polígonos, huecos rectangulares desde la GUI, respeto de topología y exclusión conservadora de huecos subrejilla; valores NPZ fuera del soporte son NaN, JSON desconocido es null, STL no rellena esos dominios.
@@ -27,7 +27,7 @@
 
 ## Lo que se verificó y lo que no
 
-`comprobaciones/` contiene las salidas de la suite (308 pruebas en Python 3.11, 3.12 y 3.13 sobre Linux) y las versiones usadas. La interfaz PySide6 y la ventana 3D VTK se ejecutaron de verdad en ese entorno; `documentacion/capturas/` muestra el resultado.
+`documentacion/comprobaciones/` contiene las salidas de la suite: la versión actual (382 pruebas, Python 3.13 en macOS) y el registro anterior al rediseño de la interfaz (323 pruebas en Python 3.11, 3.12 y 3.13 sobre Linux). `documentacion/capturas/` muestra la interfaz actual, generada con datos sintéticos sobre un CAD real.
 
 **No se probó** en Windows ni con Python 3.14 o superior. En macOS (Python 3.12.10) la instalación y el zoom de la ventana 3D se comprobaron a mano, no con la suite. Los datos son simulados: la validación experimental sigue pendiente.
 

@@ -6,6 +6,8 @@ from typing import Mapping
 
 import numpy as np
 
+from motor.salida.nombres import describir
+
 
 def cargar_mapas(mapas):
     if isinstance(mapas, (str, Path)):
@@ -48,14 +50,19 @@ def _figura(tamano):
     return fig
 
 
-def _encabezado(fig, informe, titulo, extra=""):
+def _encabezado(fig, informe, titulo, extra="", con_estado=True, detalle=""):
     estado, pose, hud = _etiquetas(informe)
-    fig.suptitle(f"{titulo} | {estado}", fontsize=14, color="#16344a", y=0.99)
+    encabezado = f"{titulo} | {estado}" if con_estado else titulo
+    fig.suptitle(encabezado, fontsize=14, color="#16344a", y=0.99)
+    altura_linea = 11 / (72 * fig.get_figheight())
+    y_sub = 0.945
+    if detalle:
+        fig.text(0.5, 0.952, detalle, fontsize=11, color="#3d5568", ha="center", va="top")
+        y_sub -= 1.6 * altura_linea
     ancho_texto = int(fig.get_figwidth() * 14)
     subtitulo = textwrap.fill(f"{pose}. HUD: {hud}. {extra}".strip(), width=ancho_texto)
-    fig.text(0.02, 0.945, subtitulo, fontsize=8, va="top")
-    altura_linea = 11 / (72 * fig.get_figheight())
-    superior = min(0.86, 0.945 - altura_linea * (subtitulo.count("\n") + 1) - 0.045)
+    fig.text(0.02, y_sub, subtitulo, fontsize=8, va="top")
+    superior = min(0.86, y_sub - altura_linea * (subtitulo.count("\n") + 1) - 0.045)
     return superior, 0.08
 
 
@@ -102,26 +109,170 @@ def _campo(datos, mapa, capa=1, interfaz=1):
     return np.ma.masked_where(~valido, valor), titulo, unidad, cmap, clim
 
 
-def figura_mapa(informe, mapas, mapa="espesor", capa=1, interfaz=1):
-    datos = cargar_mapas(mapas)
-    fig = _figura((10, 6.7))
-    ax = fig.add_subplot(111)
-    valor, titulo, unidad, cmap, clim = _campo(datos, mapa, capa, interfaz)
-    im = ax.pcolormesh(
-        datos["X"] / 1000,
-        datos["Y"] / 1000,
-        valor,
-        shading="nearest",
-        cmap=cmap,
-        vmin=clim[0],
-        vmax=clim[1],
+REANALIZAR = "Vuelva a analizar el proyecto para ver el vidrio perfecto"
+
+
+def _nominal(datos, mapa, capa):
+    """Valor nominal del CAD para espesor o cuña, o None si el resultado no lo trae."""
+    clave = {"espesor": "d_nominal", "cuna": "w_nominal"}.get(mapa)
+    if clave is None or clave not in datos:
+        return None
+    valor = np.asarray(datos[clave], float)
+    if mapa == "espesor":
+        if valor.ndim != 3 or not 0 <= capa < len(valor):
+            return None
+        valor = valor[capa]
+    return valor if valor.shape == datos["X"].shape else None
+
+
+def _limites_comunes(datos, mapa, capa, clim):
+    """Amplía los límites de color para que medido y perfecto compartan escala."""
+    nominal = _nominal(datos, mapa, capa)
+    if nominal is None:
+        return clim
+    valores = nominal[datos["mascara_soporte"] & np.isfinite(nominal)]
+    if not valores.size:
+        return clim
+    if mapa == "cuna":
+        limite = max(abs(clim[0]), abs(clim[1]), float(np.max(np.abs(valores))))
+        return (-limite, limite)
+    return (min(clim[0], float(valores.min())), max(clim[1], float(valores.max())))
+
+
+def _campo_ideal(datos, mapa, capa=1, interfaz=1):
+    """Campo del vidrio perfecto: nominales del CAD y desviación/probabilidad nulas."""
+    if mapa == "incertidumbre":
+        raise ValueError("No aplica al vidrio perfecto: no tiene incertidumbre de medición")
+    medido, titulo, unidad, cmap, clim = _campo(datos, mapa, capa, interfaz)
+    mascara = np.ma.getmaskarray(medido)
+    nominal = datos.get("d_nominal")
+    if nominal is None or not np.isfinite(np.asarray(nominal, float)[:, ~mascara]).any():
+        raise ValueError(REANALIZAR)
+    if mapa in ("espesor", "cuna"):
+        valor = _nominal(datos, mapa, capa)
+        if valor is None or not np.isfinite(valor[~mascara]).all():
+            raise ValueError(REANALIZAR)
+    else:
+        valor = np.zeros(datos["X"].shape)
+    return np.ma.masked_where(mascara, valor), f"{titulo} · vidrio perfecto", unidad, cmap, clim
+
+
+def _contorno(datos):
+    contorno = np.asarray(datos.get("contorno_cad", np.empty((0, 2, 2))), float)
+    if contorno.ndim == 3 and contorno.shape[1:] == (2, 2) and len(contorno) > 0:
+        return contorno
+    return None
+
+
+def _panel_silueta(ax, datos, contorno, valor, dibujo):
+    """Planta completa del CAD con la zona medida coloreada en su sitio."""
+    from matplotlib.collections import LineCollection
+    from matplotlib.patches import Rectangle
+
+    X, Y = datos["X"] / 1000, datos["Y"] / 1000
+    ax.add_collection(LineCollection(contorno / 1000, colors="#8a96a3", linewidths=1))
+    ax.pcolormesh(X, Y, valor, **dibujo)
+    valido = datos["mascara_soporte"]
+    x0, x1 = float(X[valido].min()), float(X[valido].max())
+    y0, y1 = float(Y[valido].min()), float(Y[valido].max())
+    ax.add_patch(
+        Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, edgecolor="#16344a", linewidth=1.2)
     )
-    fig.colorbar(im, ax=ax, label=unidad)
-    ax.set(xlabel="x (mm)", ylabel="y (mm)", title=titulo)
+    ax.autoscale_view()
+    ax.set(xlabel="x (mm)", ylabel="y (mm)", title="Pieza completa (planta del CAD)")
     ax.set_aspect("equal")
-    superior, inferior = _encabezado(fig, informe, titulo)
-    fig.subplots_adjust(left=0.09, right=0.88, bottom=max(inferior, 0.1), top=superior)
+
+
+def figura_mapa(
+    informe, mapas, mapa="espesor", capa=1, interfaz=1, ideal=False, con_estado=True
+):
+    datos = cargar_mapas(mapas)
+    if ideal:
+        valor, titulo, unidad, cmap, clim = _campo_ideal(datos, mapa, capa, interfaz)
+    else:
+        valor, titulo, unidad, cmap, clim = _campo(datos, mapa, capa, interfaz)
+    clim = _limites_comunes(datos, mapa, capa, clim)
+    X, Y = datos["X"] / 1000, datos["Y"] / 1000
+    contorno = _contorno(datos)
+    silueta = contorno is not None
+    dibujo = dict(shading="nearest", cmap=cmap, vmin=clim[0], vmax=clim[1])
+    if silueta:
+        fig = _figura((12.5, 6.7))
+        rejilla = fig.add_gridspec(1, 2, width_ratios=[1, 1.15], wspace=0.12)
+        _panel_silueta(fig.add_subplot(rejilla[0]), datos, contorno, valor, dibujo)
+        ax = fig.add_subplot(rejilla[1])
+        ax.set_title("Zona medida", fontsize=10)
+    else:
+        fig = _figura((10, 6.7))
+        ax = fig.add_subplot(111)
+        ax.set_title(titulo)
+    im = ax.pcolormesh(X, Y, valor, **dibujo)
+    fig.colorbar(im, ax=ax, label=unidad)
+    ax.set(xlabel="x (mm)", ylabel="y (mm)")
+    ax.set_aspect("equal")
+    detalle = describir(informe, len(datos["d_media"]), mapa, capa, interfaz)
+    superior, inferior = _encabezado(
+        fig, informe, titulo, con_estado=con_estado, detalle=detalle
+    )
+    derecha = 0.95 if silueta else 0.88
+    fig.subplots_adjust(left=0.07, right=derecha, bottom=max(inferior, 0.1), top=superior)
     return fig
+
+
+def figura_comparacion(informe, mapas, mapa="espesor", capa=1, interfaz=1, con_estado=True):
+    """Resultado medido y vidrio perfecto lado a lado, con la misma escala de color."""
+    datos = cargar_mapas(mapas)
+    perfecto, titulo, unidad, cmap, clim = _campo_ideal(datos, mapa, capa, interfaz)
+    medido, _, _, _, _ = _campo(datos, mapa, capa, interfaz)
+    clim = _limites_comunes(datos, mapa, capa, clim)
+    titulo = titulo.replace(" · vidrio perfecto", "")
+    dibujo = dict(shading="nearest", cmap=cmap, vmin=clim[0], vmax=clim[1])
+    X, Y = datos["X"] / 1000, datos["Y"] / 1000
+    contorno = _contorno(datos)
+    if contorno is not None:
+        fig = _figura((17, 6.7))
+        rejilla = fig.add_gridspec(1, 4, width_ratios=[1, 1, 1, 0.05], wspace=0.25)
+        _panel_silueta(fig.add_subplot(rejilla[0]), datos, contorno, medido, dibujo)
+        ejes = [fig.add_subplot(rejilla[1]), fig.add_subplot(rejilla[2])]
+    else:
+        fig = _figura((13, 6.7))
+        rejilla = fig.add_gridspec(1, 3, width_ratios=[1, 1, 0.05], wspace=0.25)
+        ejes = [fig.add_subplot(rejilla[0]), fig.add_subplot(rejilla[1])]
+    for ax, valor, nombre in zip(ejes, (medido, perfecto), ("Resultado medido", "Vidrio perfecto")):
+        im = ax.pcolormesh(X, Y, valor, **dibujo)
+        ax.set(xlabel="x (mm)", ylabel="y (mm)", title=f"{nombre} · zona medida")
+        ax.set_aspect("equal")
+    barra = fig.add_subplot(rejilla[-1], label="<colorbar>")
+    fig.colorbar(im, cax=barra, label=unidad)
+    detalle = describir(informe, len(datos["d_media"]), mapa, capa, interfaz)
+    superior, inferior = _encabezado(
+        fig, informe, titulo, con_estado=con_estado, detalle=detalle
+    )
+    fig.subplots_adjust(left=0.05, right=0.92, bottom=max(inferior, 0.1), top=superior)
+    return fig
+
+
+def crear_comparaciones(informe, mapas, carpeta):
+    """Una figura medido/perfecto por mapa comparable; devuelve las rutas en orden."""
+    datos = cargar_mapas(mapas)
+    n = len(datos["d_media"])
+    capa_media = min(1, n - 1)
+    opciones = [("espesor", j, 1, f"espesor_capa_{j + 1}.png") for j in range(n)]
+    opciones += [
+        ("cuna", 0, 1, "cuna_pvb.png"),
+        ("desviacion", 0, 0, "desviacion_interfaz_0.png"),
+        ("desviacion", 0, n, f"desviacion_interfaz_{n}.png"),
+        ("probabilidad", capa_media, 1, f"probabilidad_capa_{capa_media + 1}.png"),
+    ]
+    carpeta = Path(carpeta)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    rutas = []
+    for mapa, capa, interfaz, nombre in opciones:
+        fig = figura_comparacion(informe, datos, mapa=mapa, capa=capa, interfaz=interfaz)
+        ruta = carpeta / nombre
+        fig.savefig(ruta, dpi=130, metadata={"Description": " | ".join(_etiquetas(informe))})
+        rutas.append(ruta)
+    return rutas
 
 
 def crear_mapas(informe, mapas, destino):
@@ -151,7 +302,11 @@ def crear_mapas(informe, mapas, destino):
                 vmax=clim[1],
             )
             fig.colorbar(im, ax=ax, label=unidad, shrink=0.85)
-            ax.set_title(textwrap.fill(titulo, 29), fontsize=9)
+            detalle = describir(informe, n, mapa, capa, interfaz)
+            ax.set_title(
+                textwrap.fill(titulo, 29) + (f"\n{textwrap.fill(detalle, 32)}" if detalle else ""),
+                fontsize=9,
+            )
         except ValueError as error:
             ax.text(
                 0.5, 0.5, str(error), ha="center", va="center", transform=ax.transAxes, wrap=True
@@ -251,7 +406,9 @@ def perfil_corte(mapas, inicio=None, fin=None, n=200):
     }
 
 
-def figura_corte(informe, mapas, inicio=None, fin=None, n=200, exageracion=None):
+def figura_corte(
+    informe, mapas, inicio=None, fin=None, n=200, exageracion=None, con_estado=True
+):
     if exageracion is not None and (not np.isfinite(exageracion) or exageracion <= 0):
         raise ValueError("La exageración vertical debe ser positiva")
     datos = cargar_mapas(mapas)
@@ -331,7 +488,7 @@ def figura_corte(informe, mapas, inicio=None, fin=None, n=200, exageracion=None)
     detalle.set(xlabel="Distancia sobre el corte (mm)", ylabel="Espesor PVB (µm)")
     detalle.set_title(texto_w + f" | detalle: escala vertical ×{escala_detalle:.3g}", fontsize=9)
     detalle.grid(alpha=0.2)
-    superior, inferior = _encabezado(fig, informe, "Corte transversal aplanado")
+    superior, inferior = _encabezado(fig, informe, "Corte transversal aplanado", con_estado=con_estado)
     fig.subplots_adjust(left=0.1, right=0.97, bottom=max(inferior, 0.12), top=min(superior, 0.82))
     fig.canvas.draw()
     caja = ax.get_position()
@@ -420,6 +577,7 @@ def crear_vista_3d(
     mapa="espesor",
     capa=1,
     interfaz=1,
+    con_estado=True,
 ):
     datos = cargar_mapas(mapas)
     S = geometria_vista_3d(datos, exageracion, explotada)
@@ -427,7 +585,7 @@ def crear_vista_3d(
     valor, titulo, unidad, cmap, clim = _campo(datos, mapa, capa, interfaz)
     estado, pose, hud = _etiquetas(informe)
     extra = " | vista explotada (separación artificial)" if explotada else ""
-    rotulo = f"{estado}\n{pose}\nHUD: {hud}\nescala vertical ×{exageracion:g} de diferencias respecto al CAD{extra}"
+    rotulo = f"{estado + chr(10) if con_estado else ''}{pose}\nHUD: {hud}\nescala vertical ×{exageracion:g} de diferencias respecto al CAD{extra}"
     pv = None
     if usar_pyvista:
         try:
@@ -558,6 +716,7 @@ def crear_vista_3d(
         informe,
         "Capas 3D - captura estática local",
         f"escala vertical ×{exageracion:g} de diferencias respecto al CAD{extra}. Backend: matplotlib.",
+        con_estado=con_estado,
     )
     fig.subplots_adjust(left=0.04, right=0.88, bottom=inferior, top=min(superior, 0.83))
     if destino is None:

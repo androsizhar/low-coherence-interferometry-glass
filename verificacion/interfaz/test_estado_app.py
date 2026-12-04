@@ -69,3 +69,14 @@ def test_aplicar_no_muta_fuente():
     antes = copy.deepcopy(i)
     aplicar_estado(i)
     assert i == antes
+
+
+def test_motivos_no_concluyente_de_datos_sinteticos():
+    from motor.estado import motivos_no_concluyente, veredicto
+
+    informe = {
+        "estado_validacion": {"origen_datos": "simulado", "validacion_experimental_completa": False},
+        "calibracion": {"ok": True, "banderas": []},
+    }
+    assert veredicto(informe) == "no concluyente"
+    assert "validación experimental incompleta" in motivos_no_concluyente(informe)

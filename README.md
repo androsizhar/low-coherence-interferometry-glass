@@ -4,9 +4,99 @@ Reconstruye de forma no destructiva el espesor y el índice de refracción de ca
 
 Desde la línea de comandos (`main.py receta`) también estima, sin fabricarlas, si una receta alternativa de materiales y espesores sería distinguible con el interferómetro y qué imagen doble produciría en un HUD (predicción del modelo, no validada). El objetivo principal del proyecto es, sin embargo, la reconstrucción del vidrio laminado.
 
-## Inicio
+## Requisitos de software
 
-Doble clic en `iniciar.command` (macOS) o `iniciar.bat` (Windows). Requiere Python 3.11 a 3.13; el detalle está en `documentacion/INSTALACION.md`.
+- **Python 3.11, 3.12 o 3.13.** Con versiones más nuevas pueden faltar paquetes (en particular VTK en macOS, que usa la vista 3D).
+- **Sistema operativo:** macOS o Windows (hay lanzadores para ambos).
+- La interfaz necesita Qt (PySide6) y VTK (pyvista). El análisis y el PDF funcionan sin ellos desde la línea de comandos.
+
+## Dependencias y licencias
+
+Las dependencias están en `requirements.txt`. Versiones probadas y licencia de cada una:
+
+| Paquete | Versión mínima | Versión probada | Uso | Licencia |
+| --- | --- | --- | --- | --- |
+| numpy | 1.24 | 2.5.4 | cálculo numérico | BSD-3-Clause |
+| scipy | 1.10 | 1.18.1 | ajuste, interpolación, señales | BSD-3-Clause |
+| matplotlib | 3.7 | 3.11.2 | figuras PNG | Licencia de matplotlib (tipo PSF, permisiva) |
+| PySide6 | 6.8 | 6.12.0 | interfaz gráfica (Qt) | LGPL-3.0 / GPL |
+| pyvista | 0.44 | 0.49.2 | vista 3D | MIT |
+| reportlab | 4.0 | 5.1.0 | reporte PDF | BSD |
+| gmsh | 4.11 | 4.15.2 | lectura y triangulación de STEP | **GPL-2.0 o posterior** |
+| pypdf | 5.0 | 7.1.0 | pruebas del reporte PDF (no necesario para usar el programa) | BSD-3-Clause |
+| pytest | 7.0 | 9.2.0 | pruebas automáticas (no necesario para usar el programa) | MIT |
+
+**Licencia del proyecto:** este repositorio no declara licencia. Es un proyecto universitario desarrollado con Vitro; la titularidad y las condiciones de uso del código dependen del acuerdo entre la universidad y la empresa. Sin licencia, no se concede permiso para copiar, modificar ni redistribuir el código.
+
+Avisos sobre las licencias de terceros:
+- **gmsh es GPL.** Para redistribuir el programa junto con gmsh, el conjunto debe distribuirse bajo una licencia compatible con GPL. Si eso no es posible, gmsh puede quitarse: solo se usa para leer CAD en STEP, y con CAD en STL el programa funciona sin él.
+- **PySide6 es LGPL.** Puede usarse instalado con `pip` (enlace dinámico) sin imponer su licencia al resto del programa.
+
+## Instalación
+
+Doble clic en `iniciar.command` (macOS) o `iniciar.bat` (Windows): crea `.venv`, instala `requirements.txt` la primera vez y abre la interfaz.
+
+A mano:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+python main.py
+```
+
+Instalación sin red y otros detalles: `documentacion/INSTALACION.md`.
+
+## Entradas
+
+Una carpeta de datos contiene:
+
+| Archivo | Contenido |
+| --- | --- |
+| `config.json` | Configuración: rutas de los demás archivos, capas (espesores nominales, gradientes, tolerancias), cuña, registro/pose, máscara y zonas de tolerancia |
+| `mediciones.npz` | Por punto medido: espectro `I` sobre el eje `k`, `posicion`, `normal` e `id` (opcionalmente `cov_normal`) |
+| `calibracion.npz` | Muestra A: espectros (`k`, `I`) de una referencia de espesor conocido (`d_ref`, `sigma_d_ref`) para calibrar el índice de grupo |
+| `validacion.npz` | Muestra B: mismo formato que la muestra A; comprobación independiente sin recalibrar |
+| CAD nominal | `.stl` (sin unidades; se declaran con `escala_cad`) o `.stp`/`.step` (se elige sólido y cara) |
+| `mascara.npz` (opcional) | Máscara booleana de adquisición sobre la rejilla de resultados |
+
+El formato de cada campo está en `documentacion/FORMATOS_DE_ENTRADA.md`.
+
+## Salidas
+
+`python main.py analizar config.json` escribe en `salida/`, junto a `config.json`:
+
+| Archivo | Contenido |
+| --- | --- |
+| `informe.json` | Resultado completo: veredicto, espesor por capa (media, mín., máx., incertidumbres), índices calibrados, cuña del PVB, desviación contra el CAD, banderas y trazabilidad (versión, semilla) |
+| `mapas.npz` | Rejillas de espesor, índice, superficies e incertidumbre por capa (`NaN` fuera del soporte medido) |
+| `mapas.png` | Mapas de espesor por capa |
+| `cad/*.stl` | Superficie de cada interfaz (`interfaz_0…3.stl`) y sólido de cada capa (`capa_*.stl`), en µm |
+
+Desde la interfaz, la pestaña **Exportar** produce además `informe.pdf`, `vista_3d.png`, `corte.png`, la comparación con el vidrio perfecto (`comparacion/`) y `manifest.json` con SHA-256 de cada archivo. El PDF también se genera con `python main.py pdf informe.json mapas.npz informe.pdf`.
+
+## Ejemplo reproducible
+
+Genera una pieza sintética dentro de tolerancia (semilla fija 0) y la analiza:
+
+```bash
+python main.py ejemplo datos/pieza_ok --variante conforme
+python main.py analizar datos/pieza_ok/config.json
+```
+
+Tarda unos 15 s en total. La terminal debe mostrar:
+
+```
+Estado: no concluyente
+vidrio_ext: 2099.59 ± 0.125 µm
+pvb: 759.70 ± 0.176 µm
+vidrio_int: 1600.38 ± 0.128 µm
+Cuña PVB: 0.349 mrad
+```
+
+(± es la incertidumbre aleatoria; «no concluyente» es lo esperado con datos simulados, ver «Estado»). El resultado queda en `datos/pieza_ok/salida/` y coincide con `ejemplos/casos/conforme/informe.json`. Con `--variante defecto` se obtiene la pieza con defectos de `ejemplos/casos/defecto`. Cambiar `--semilla` genera otra pieza.
+
+En cambio, el botón **Generar datos sintéticos** de la interfaz usa una semilla nueva en cada clic; la semilla usada queda en el `config.json` de cada carpeta (clave `semilla`) y la verdad simulada en `escenario.json` y `verdad.npz`.
 
 ## Uso
 

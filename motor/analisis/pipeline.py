@@ -300,6 +300,42 @@ def calibrar_desde_interferogramas(
     return calibrar(res, d_ref, sigma_d_ref, cfg.grupos, cov_d_ref=cov_d_ref)
 
 
+def espesores_esperados_en_mediciones(
+    mediciones: Sequence[Medicion], cfg: ConfigPipeline, malla: Malla
+) -> List[Optional[np.ndarray]]:
+    """Espesor nominal del CAD donde cae cada medición, para centrar las ventanas de picos.
+
+    Usa la transformación declarada (registro fijo, o la inicial del ICP) para llevar la
+    superficie frontal al marco CAD y evaluar allí el nominal (`nominal_en_xy`). Devuelve
+    None en los puntos donde no se puede estimar: entonces se usa `d_nom` como antes.
+    """
+    T = cfg.transformacion
+    if T is None:
+        if cfg.modo_registro != "fijo":
+            return [None] * len(mediciones)
+        T = Transformacion(np.eye(3), np.zeros(3))
+    off = cfg.instrumento.offset
+    smin, smax = cfg.rango_frontal
+    q = np.full((len(mediciones), 3), np.nan)
+    for i, m in enumerate(mediciones):
+        try:
+            L0 = detectar_picos(m.k, m.I, 1, ventanas=[(2 * (off + smin), 2 * (off + smax))]).L[0]
+        except ErrorDeEntrada:
+            continue
+        if np.isfinite(L0):
+            q[i] = np.asarray(m.posicion, float) + np.asarray(m.normal, float) * (L0 / 2.0 - off)
+    validos = np.all(np.isfinite(q), axis=1)
+    salida: List[Optional[np.ndarray]] = [None] * len(mediciones)
+    if not validos.any():
+        return salida
+    Q, _, _ = malla.proyectar(T.aplicar(q[validos]))
+    d = np.atleast_2d(cfg.nominal_en_xy(Q[:, :2], Q[:, 2]))
+    for i, di in zip(np.flatnonzero(validos), d):
+        if di.shape == cfg.d_nom.shape and np.all(np.isfinite(di)) and np.all(di > 0):
+            salida[i] = di
+    return salida
+
+
 def _rango_mm(v) -> str:
     v = np.asarray(v, float)
     return f"{v.min() / UM:.1f}…{v.max() / UM:.1f}"
@@ -418,13 +454,19 @@ def ejecutar(
         )
     if len({m.id for m in mediciones}) != len(mediciones):
         raise ErrorDeEntrada("los id de medicion deben ser unicos")
+    for m in mediciones:
+        m.validar()
+    esperados = espesores_esperados_en_mediciones(mediciones, cfg, malla_cad)
     res: List[ResultadoPicos] = []
-    for i, m in enumerate(mediciones):
+    for i, (m, d_esp) in enumerate(zip(mediciones, esperados)):
         notificar(
             progreso, cancelar, 0.05 + 0.25 * i / max(len(mediciones), 1), "Localizando interfaces"
         )
-        m.validar()
-        res.append(picos_punto(m.k, m.I, cfg))
+        r = picos_punto(m.k, m.I, cfg, d_esp)
+        if not r.ok and d_esp is not None:
+            r_nom = picos_punto(m.k, m.I, cfg)
+            r = r_nom if r_nom.ok else r
+        res.append(r)
     ok = np.array([r.ok for r in res])
     ids_def = {int(m.id): r.banderas for m, r in zip(mediciones, res) if not r.ok}
     if ok.sum() < 20:

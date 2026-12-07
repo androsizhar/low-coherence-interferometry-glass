@@ -67,7 +67,7 @@ def _caso_geometrico(
         normal = n @ T.R
         meds.append(Medicion(k, np.full(1024, float(i)), posicion, normal, i))
     monkeypatch.setattr(
-        "motor.analisis.pipeline.picos_punto", lambda k, I, cfg: resultados[int(I[0])]
+        "motor.analisis.pipeline.picos_punto", lambda k, I, cfg, d_esperado=None: resultados[int(I[0])]
     )
     X, Y = np.meshgrid(np.linspace(-60000.0, 60000.0, 9), np.linspace(-60000.0, 60000.0, 9))
     cad = malla_desde_grilla(X, Y, np.zeros_like(X))

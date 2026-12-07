@@ -6,7 +6,7 @@ import sys
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Vitro · gemelo digital local")
-    parser.add_argument("--proyecto", help="Archivo proyecto.json para restaurar")
+    parser.add_argument("--proyecto", help="carpeta o archivo proyecto.vitro.json")
     parser.add_argument("--informe", help="Abrir informe.json ya calculado")
     args = parser.parse_args(argv)
     try:

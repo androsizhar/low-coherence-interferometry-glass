@@ -1,6 +1,8 @@
 # Inspector de Calidad y Geometría · vidrio laminado
 
-Reconstruye de forma no destructiva el espesor y el índice de refracción de cada capa de un vidrio laminado (vidrio / PVB / vidrio) a partir de interferometría de baja coherencia, genera la geometría 3D de cada interfaz y la compara con el CAD nominal. Permite evaluar recetas de materiales y espesores sin fabricarlas.
+Reconstruye de forma no destructiva el espesor y el índice de refracción de cada capa de un vidrio laminado (vidrio / PVB / vidrio) a partir de interferometría de baja coherencia, genera la geometría 3D de cada interfaz y la compara con el CAD nominal.
+
+Desde la línea de comandos (`main.py receta`) también estima, sin fabricarlas, si una receta alternativa de materiales y espesores sería distinguible con el interferómetro y qué imagen doble produciría en un HUD (predicción del modelo, no validada). El objetivo principal del proyecto es, sin embargo, la reconstrucción del vidrio laminado.
 
 ## Inicio
 
@@ -36,6 +38,9 @@ El CAD nominal también puede ser un STEP (`.stp`/`.step`): se elige el sólido 
 ## Línea de comandos
 
 ```bash
+python main.py                                   # abre la ventana (equivale a `interfaz`)
+python main.py interfaz --informe informe.json   # abre la ventana con un resultado ya calculado
+python main.py interfaz --proyecto CARPETA       # o con un proyecto (carpeta o proyecto.vitro.json)
 python main.py demo --salida salidas/demo
 python main.py ejemplo datos/pieza_ok --variante conforme
 python main.py ejemplo datos/pieza_defecto --variante defecto
